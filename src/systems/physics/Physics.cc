@@ -511,7 +511,7 @@ class gz::sim::systems::PhysicsPrivate
 
   /// \brief Feature list to process `DetachableJoint` components.
   public: struct DetachableJointFeatureList : physics::FeatureList<
-            JointFeatureList,
+            MinimumFeatureList,
             physics::AttachFixedJointFeature,
             physics::DetachJointFeature,
             physics::SetJointTransformFromParentFeature>{};
@@ -731,7 +731,6 @@ class gz::sim::systems::PhysicsPrivate
   public: using EntityJointMap = EntityFeatureMap3d<
             physics::Joint,
             JointFeatureList,
-            DetachableJointFeatureList,
             MimicConstraintJointFeatureList,
             JointVelocityCommandFeatureList,
             JointGetTransmittedWrenchFeatureList,
@@ -743,6 +742,16 @@ class gz::sim::systems::PhysicsPrivate
   /// \brief A map between joint entity ids in the ECM to Joint Entities in
   /// gz-physics
   public: EntityJointMap entityJointMap;
+
+  /// \brief A separate map for detachable joints that don't need full joint features
+  public: using EntityDetachableJointMap = EntityFeatureMap3d<
+            physics::Joint,
+            DetachableJointFeatureList
+            >;
+
+  /// \brief A map between detachable joint entity ids in the ECM to Joint Entities in
+  /// gz-physics
+  public: EntityDetachableJointMap entityDetachableJointMap;
 
   /// \brief Collision EntityFeatureMap
   public: using EntityCollisionMap = EntityFeatureMap3d<
@@ -1945,7 +1954,7 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
 
           gzdbg << "Creating detachable joint [" << _entity << "]"
                  << std::endl;
-          this->entityJointMap.AddEntity(_entity, jointPtrPhys);
+          this->entityDetachableJointMap.AddEntity(_entity, jointPtrPhys);
           this->topLevelModelMap.insert(std::make_pair(_entity,
               topLevelModel(_entity, _ecm)));
         }
@@ -2054,7 +2063,15 @@ void PhysicsPrivate::RemovePhysicsEntities(const EntityComponentManager &_ecm)
           for (const auto &childJoint :
                _ecm.ChildrenByComponents(_entity, components::Joint()))
           {
-            this->entityJointMap.Remove(childJoint);
+            // Check if it's a detachable joint first
+            if (this->entityDetachableJointMap.HasEntity(childJoint))
+            {
+              this->entityDetachableJointMap.Remove(childJoint);
+            }
+            else
+            {
+              this->entityJointMap.Remove(childJoint);
+            }
             this->topLevelModelMap.erase(childJoint);
           }
 
@@ -2072,17 +2089,15 @@ void PhysicsPrivate::RemovePhysicsEntities(const EntityComponentManager &_ecm)
   _ecm.EachRemoved<components::DetachableJoint>(
       [&](const Entity &_entity, const components::DetachableJoint *) -> bool
       {
-        if (!this->entityJointMap.HasEntity(_entity))
+        if (!this->entityDetachableJointMap.HasEntity(_entity))
         {
-          gzwarn << "Failed to find joint [" << _entity
+          gzwarn << "Failed to find detachable joint [" << _entity
                   << "]." << std::endl;
           return true;
         }
 
-        auto castEntity =
-            this->entityJointMap.EntityCast<DetachableJointFeatureList>(
-                _entity);
-        if (!castEntity)
+        auto jointEntity = this->entityDetachableJointMap.Get(_entity);
+        if (!jointEntity.Valid())
         {
           static bool informed{false};
           if (!informed)
@@ -2099,7 +2114,7 @@ void PhysicsPrivate::RemovePhysicsEntities(const EntityComponentManager &_ecm)
         }
 
         gzdbg << "Detaching joint [" << _entity << "]" << std::endl;
-        castEntity->Detach();
+        jointEntity->Detach();
         return true;
       });
 }
