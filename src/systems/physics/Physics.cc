@@ -17,10 +17,10 @@
 
 #include "Physics.hh"
 
+#include <gz/msgs/Utility.hh>
 #include <gz/msgs/contact.pb.h>
 #include <gz/msgs/contacts.pb.h>
 #include <gz/msgs/entity.pb.h>
-#include <gz/msgs/Utility.hh>
 
 #include <algorithm>
 #include <deque>
@@ -29,38 +29,38 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
-#include <vector>
 #include <utility>
+#include <vector>
 
-#include <gz/common/geospatial/Dem.hh>
-#include <gz/common/geospatial/HeightmapData.hh>
-#include <gz/common/geospatial/ImageHeightmap.hh>
 #include <gz/common/MeshManager.hh>
 #include <gz/common/Profiler.hh>
 #include <gz/common/StringUtils.hh>
 #include <gz/common/SystemPaths.hh>
 #include <gz/common/Uuid.hh>
+#include <gz/common/geospatial/Dem.hh>
+#include <gz/common/geospatial/HeightmapData.hh>
+#include <gz/common/geospatial/ImageHeightmap.hh>
 #include <gz/math/AxisAlignedBox.hh>
-#include <gz/math/eigen3/Conversions.hh>
 #include <gz/math/Vector3.hh>
-#include <gz/physics/config.hh>
+#include <gz/math/eigen3/Conversions.hh>
 #include <gz/physics/FeatureList.hh>
 #include <gz/physics/FeaturePolicy.hh>
-#include <gz/physics/heightmap/HeightmapShape.hh>
 #include <gz/physics/InstallationDirectories.hh>
 #include <gz/physics/RelativeQuantity.hh>
 #include <gz/physics/RequestEngine.hh>
+#include <gz/physics/config.hh>
+#include <gz/physics/heightmap/HeightmapShape.hh>
 
 #include <gz/physics/BoxShape.hh>
 #include <gz/physics/ConeShape.hh>
 #include <gz/physics/ContactProperties.hh>
 #include <gz/physics/CylinderShape.hh>
+#include <gz/physics/FixedJoint.hh>
 #include <gz/physics/ForwardStep.hh>
 #include <gz/physics/FrameSemantics.hh>
 #include <gz/physics/FreeGroup.hh>
-#include <gz/physics/FixedJoint.hh>
-#include <gz/physics/GetContacts.hh>
 #include <gz/physics/GetBoundingBox.hh>
+#include <gz/physics/GetContacts.hh>
 #include <gz/physics/GetEntities.hh>
 #include <gz/physics/GetRayIntersection.hh>
 #include <gz/physics/Joint.hh>
@@ -108,16 +108,20 @@
 #include "gz/sim/components/ChildLinkName.hh"
 #include "gz/sim/components/Collision.hh"
 #include "gz/sim/components/ContactSensorData.hh"
+#include "gz/sim/components/DetachableJoint.hh"
+#include "gz/sim/components/ExternalWorldWrenchCmd.hh"
 #include "gz/sim/components/Geometry.hh"
 #include "gz/sim/components/Gravity.hh"
+#include "gz/sim/components/HaltMotion.hh"
 #include "gz/sim/components/Inertial.hh"
-#include "gz/sim/components/DetachableJoint.hh"
 #include "gz/sim/components/Joint.hh"
 #include "gz/sim/components/JointAxis.hh"
 #include "gz/sim/components/JointEffortLimitsCmd.hh"
+#include "gz/sim/components/JointForceCmd.hh"
 #include "gz/sim/components/JointPosition.hh"
 #include "gz/sim/components/JointPositionLimitsCmd.hh"
 #include "gz/sim/components/JointPositionReset.hh"
+#include "gz/sim/components/JointTransmittedWrench.hh"
 #include "gz/sim/components/JointType.hh"
 #include "gz/sim/components/JointVelocity.hh"
 #include "gz/sim/components/JointVelocityCmd.hh"
@@ -131,14 +135,11 @@
 #include "gz/sim/components/Name.hh"
 #include "gz/sim/components/ParentEntity.hh"
 #include "gz/sim/components/ParentLinkName.hh"
-#include "gz/sim/components/RaycastData.hh"
-#include "gz/sim/components/ExternalWorldWrenchCmd.hh"
-#include "gz/sim/components/JointTransmittedWrench.hh"
-#include "gz/sim/components/JointForceCmd.hh"
 #include "gz/sim/components/Physics.hh"
 #include "gz/sim/components/PhysicsEnginePlugin.hh"
 #include "gz/sim/components/Pose.hh"
 #include "gz/sim/components/PoseCmd.hh"
+#include "gz/sim/components/RaycastData.hh"
 #include "gz/sim/components/Recreate.hh"
 #include "gz/sim/components/SelfCollide.hh"
 #include "gz/sim/components/SlipComplianceCmd.hh"
@@ -146,7 +147,6 @@
 #include "gz/sim/components/Static.hh"
 #include "gz/sim/components/ThreadPitch.hh"
 #include "gz/sim/components/World.hh"
-#include "gz/sim/components/HaltMotion.hh"
 
 #include "CanonicalLinkModelTracker.hh"
 // Events
@@ -160,110 +160,120 @@ using namespace gz::sim::systems;
 using namespace gz::sim::systems::physics_system;
 namespace components = gz::sim::components;
 
-
 // Private data class.
-class gz::sim::systems::PhysicsPrivate
-{
+class gz::sim::systems::PhysicsPrivate {
   /// \brief This is the minimum set of features that any physics engine must
   /// implement to be supported by this system.
   /// New features can't be added to this list in minor / patch releases, in
   /// order to maintain backwards compatibility with downstream physics plugins.
-  public: struct MinimumFeatureList : physics::FeatureList<
-          physics::FindFreeGroupFeature,
-          physics::SetFreeGroupWorldPose,
-          physics::FreeGroupFrameSemantics,
-          physics::LinkFrameSemantics,
-          physics::ForwardStep,
-          physics::RemoveModelFromWorld,
-          physics::sdf::ConstructSdfModel,
-          physics::sdf::ConstructSdfWorld,
-          physics::GetLinkFromModel,
-          physics::GetShapeFromLink
-          >{};
+public:
+  struct MinimumFeatureList
+      : physics::FeatureList<
+            physics::FindFreeGroupFeature, physics::SetFreeGroupWorldPose,
+            physics::FreeGroupFrameSemantics, physics::LinkFrameSemantics,
+            physics::ForwardStep, physics::RemoveModelFromWorld,
+            physics::sdf::ConstructSdfModel, physics::sdf::ConstructSdfWorld,
+            physics::GetLinkFromModel, physics::GetShapeFromLink> {};
 
   /// \brief Engine type with just the minimum features.
-  public: using EnginePtrType = physics::EnginePtr<
-            physics::FeaturePolicy3d, MinimumFeatureList>;
+public:
+  using EnginePtrType =
+      physics::EnginePtr<physics::FeaturePolicy3d, MinimumFeatureList>;
 
   /// \brief World type with just the minimum features.
-  public: using WorldPtrType = physics::WorldPtr<
-            physics::FeaturePolicy3d, MinimumFeatureList>;
+public:
+  using WorldPtrType =
+      physics::WorldPtr<physics::FeaturePolicy3d, MinimumFeatureList>;
 
   /// \brief Model type with just the minimum features.
-  public: using ModelPtrType = physics::ModelPtr<
-            physics::FeaturePolicy3d, MinimumFeatureList>;
+public:
+  using ModelPtrType =
+      physics::ModelPtr<physics::FeaturePolicy3d, MinimumFeatureList>;
 
   /// \brief Link type with just the minimum features.
-  public: using LinkPtrType = physics::LinkPtr<
-            physics::FeaturePolicy3d, MinimumFeatureList>;
+public:
+  using LinkPtrType =
+      physics::LinkPtr<physics::FeaturePolicy3d, MinimumFeatureList>;
 
   /// \brief Free group type with just the minimum features.
-  public: using FreeGroupPtrType = physics::FreeGroupPtr<
-            physics::FeaturePolicy3d, MinimumFeatureList>;
+public:
+  using FreeGroupPtrType =
+      physics::FreeGroupPtr<physics::FeaturePolicy3d, MinimumFeatureList>;
 
   /// \brief Create physics entities
   /// \param[in] _ecm Constant reference to ECM.
   /// \param[in] _warnIfEntityExists True to emit warnings if the same entity
   /// already exists in the physics system
-  public: void CreatePhysicsEntities(const EntityComponentManager &_ecm,
-                                     bool _warnIfEntityExists = true);
+public:
+  void CreatePhysicsEntities(const EntityComponentManager &_ecm,
+                             bool _warnIfEntityExists = true);
 
   /// \brief Create world entities
   /// \param[in] _ecm Constant reference to ECM.
   /// \param[in] _warnIfEntityExists True to emit warnings if the same entity
   /// already exists in the physics system
-  public: void CreateWorldEntities(const EntityComponentManager &_ecm,
-                                   bool _warnIfEntityExists = true);
+public:
+  void CreateWorldEntities(const EntityComponentManager &_ecm,
+                           bool _warnIfEntityExists = true);
   /// \brief Create model entities
   /// \param[in] _ecm Constant reference to ECM.
   /// \param[in] _warnIfEntityExists True to emit warnings if the same entity
   /// already exists in the physics system
-  public: void CreateModelEntities(const EntityComponentManager &_ecm,
-                                   bool _warnIfEntityExists = true);
+public:
+  void CreateModelEntities(const EntityComponentManager &_ecm,
+                           bool _warnIfEntityExists = true);
 
   /// \brief Create link entities
   /// \param[in] _ecm Constant reference to ECM.
   /// \param[in] _warnIfEntityExists True to emit warnings if the same entity
   /// already exists in the physics system
-  public: void CreateLinkEntities(const EntityComponentManager &_ecm,
-                                  bool _warnIfEntityExists = true);
+public:
+  void CreateLinkEntities(const EntityComponentManager &_ecm,
+                          bool _warnIfEntityExists = true);
 
   /// \brief Create collision entities
   /// \param[in] _ecm Constant reference to ECM.
   /// \param[in] _warnIfEntityExists True to emit warnings if the same entity
   /// already exists in the physics system
-  public: void CreateCollisionEntities(const EntityComponentManager &_ecm,
-                                       bool _warnIfEntityExists = true);
+public:
+  void CreateCollisionEntities(const EntityComponentManager &_ecm,
+                               bool _warnIfEntityExists = true);
 
   /// \brief Create joint entities
   /// \param[in] _ecm Constant reference to ECM.
   /// \param[in] _warnIfEntityExists True to emit warnings if the same entity
   /// already exists in the physics system
-  public: void CreateJointEntities(const EntityComponentManager &_ecm,
-                                   bool _warnIfEntityExists = true);
+public:
+  void CreateJointEntities(const EntityComponentManager &_ecm,
+                           bool _warnIfEntityExists = true);
 
   /// \brief Create Battery entities
   /// \param[in] _ecm Constant reference to ECM.
-  public: void CreateBatteryEntities(const EntityComponentManager &_ecm);
+public:
+  void CreateBatteryEntities(const EntityComponentManager &_ecm);
 
   /// \brief Remove physics entities if they are removed from the ECM
   /// \param[in] _ecm Constant reference to ECM.
-  public: void RemovePhysicsEntities(const EntityComponentManager &_ecm);
+public:
+  void RemovePhysicsEntities(const EntityComponentManager &_ecm);
 
   /// \brief Update physics from components
   /// \param[in] _ecm Mutable reference to ECM.
-  public: void UpdatePhysics(EntityComponentManager &_ecm);
+public:
+  void UpdatePhysics(EntityComponentManager &_ecm);
 
   /// \brief Reset physics from components
   /// \param[in] _ecm Constant reference to ECM.
-  public: void ResetPhysics(EntityComponentManager &_ecm);
+public:
+  void ResetPhysics(EntityComponentManager &_ecm);
 
   /// \brief Step the simulation for each world
   /// \param[in] _dt Duration
   /// \returns Output data from the physics engine (this currently contains
   /// data for links that experienced a pose change in the physics step)
-  public: gz::physics::ForwardStep::Output Step(
-              const std::chrono::steady_clock::duration &_dt);
+public:
+  gz::physics::ForwardStep::Output
+  Step(const std::chrono::steady_clock::duration &_dt);
 
   /// \brief Get data of links that were updated in the latest physics step.
   /// \param[in] _ecm Mutable reference to ECM.
@@ -275,9 +285,10 @@ class gz::sim::systems::PhysicsPrivate
   /// std::map is used because canonical links must be in topological order
   /// to ensure that nested models with multiple canonical links are updated
   /// properly (models must be updated in topological order).
-  public: std::map<Entity, physics::FrameData3d> ChangedLinks(
-              EntityComponentManager &_ecm,
-              const gz::physics::ForwardStep::Output &_updatedLinks);
+public:
+  std::map<Entity, physics::FrameData3d>
+  ChangedLinks(EntityComponentManager &_ecm,
+               const gz::physics::ForwardStep::Output &_updatedLinks);
 
   /// \brief Helper function to update the pose of a model.
   /// \param[in] _model The model to update.
@@ -290,181 +301,193 @@ class gz::sim::systems::PhysicsPrivate
   /// ensure that all of _model's nested models are marked as models to be
   /// updated (if a parent model's pose changes, all nested model poses must be
   /// updated since nested model poses are saved w.r.t. the parent model).
-  public: void UpdateModelPose(const Entity _model,
-              const Entity _canonicalLink, EntityComponentManager &_ecm,
-              std::map<Entity, physics::FrameData3d> &_linkFrameData);
+public:
+  void UpdateModelPose(const Entity _model, const Entity _canonicalLink,
+                       EntityComponentManager &_ecm,
+                       std::map<Entity, physics::FrameData3d> &_linkFrameData);
 
   /// \brief Get an entity's frame data relative to world from physics.
   /// \param[in] _entity The entity.
   /// \param[in, out] _data The frame data to populate.
   /// \return True if _data was populated with frame data for _entity, false
   /// otherwise.
-  public: bool GetFrameDataRelativeToWorld(const Entity _entity,
-              physics::FrameData3d &_data);
+public:
+  bool GetFrameDataRelativeToWorld(const Entity _entity,
+                                   physics::FrameData3d &_data);
 
   /// \brief Update components from physics simulation
   /// \param[in] _ecm Mutable reference to ECM.
   /// \param[in, out] _linkFrameData Links that experienced a pose change in the
   /// most recent physics step. The key is the entity of the link, and the
   /// value is the updated frame data corresponding to that entity.
-  public: void UpdateSim(EntityComponentManager &_ecm,
-              std::map<Entity, physics::FrameData3d> &_linkFrameData);
+public:
+  void UpdateSim(EntityComponentManager &_ecm,
+                 std::map<Entity, physics::FrameData3d> &_linkFrameData);
 
   /// \brief Update collision components from physics simulation
   /// \param[in] _ecm Mutable reference to ECM.
-  public: void UpdateCollisions(EntityComponentManager &_ecm);
+public:
+  void UpdateCollisions(EntityComponentManager &_ecm);
 
   /// \brief Update ray intersection components from physics simulation
   /// \param[in] _ecm Mutable reference to ECM.
-  public: void UpdateRayIntersections(EntityComponentManager &_ecm);
+public:
+  void UpdateRayIntersections(EntityComponentManager &_ecm);
 
   /// \brief FrameData relative to world at a given offset pose
   /// \param[in] _link gz-physics link
   /// \param[in] _pose Offset pose in which to compute the frame data
   /// \returns FrameData at the given offset pose
-  public: physics::FrameData3d LinkFrameDataAtOffset(
-      const LinkPtrType &_link, const math::Pose3d &_pose) const;
+public:
+  physics::FrameData3d LinkFrameDataAtOffset(const LinkPtrType &_link,
+                                             const math::Pose3d &_pose) const;
 
   /// \brief Get transform from one ancestor entity to a descendant entity
   /// that are in the same model.
   /// \param[in] _from An ancestor of the _to entity.
   /// \param[in] _to A descendant of the _from entity.
   /// \return Pose transform between the two entities
-  public: math::Pose3d RelativePose(const Entity &_from,
-      const Entity &_to, const EntityComponentManager &_ecm) const;
+public:
+  math::Pose3d RelativePose(const Entity &_from, const Entity &_to,
+                            const EntityComponentManager &_ecm) const;
 
   /// \brief Enable contact surface customization for the given world.
   /// \param[in] _world The world to enable it for.
-  public: void EnableContactSurfaceCustomization(const Entity &_world);
+public:
+  void EnableContactSurfaceCustomization(const Entity &_world);
 
   /// \brief Disable contact surface customization for the given world.
   /// \param[in] _world The world to disable it for.
-  public: void DisableContactSurfaceCustomization(const Entity &_world);
+public:
+  void DisableContactSurfaceCustomization(const Entity &_world);
 
   /// \brief Update the AxisAlignedBox for link entities.
   /// \param[in] _ecm The entity component manager.
-  public: void UpdateLinksBoundingBoxes(EntityComponentManager &_ecm);
+public:
+  void UpdateLinksBoundingBoxes(EntityComponentManager &_ecm);
 
   /// \brief Update the AxisAlignedBox for model entities.
   /// \param[in] _ecm The entity component manager.
-  public: void UpdateModelsBoundingBoxes(EntityComponentManager &_ecm);
+public:
+  void UpdateModelsBoundingBoxes(EntityComponentManager &_ecm);
 
   /// \brief Cache the top-level model for each entity.
   /// The key is an entity and the value is its top level model.
-  public: std::unordered_map<Entity, Entity> topLevelModelMap;
+public:
+  std::unordered_map<Entity, Entity> topLevelModelMap;
 
   /// \brief Keep track of what entities are static (models and links).
-  public: std::unordered_set<Entity> staticEntities;
+public:
+  std::unordered_set<Entity> staticEntities;
 
   /// \brief Keep track of poses for links attached to non-static models.
   /// This allows for skipping pose updates if a link's pose didn't change
   /// after a physics step.
-  public: std::unordered_map<Entity, gz::math::Pose3d> linkWorldPoses;
+public:
+  std::unordered_map<Entity, gz::math::Pose3d> linkWorldPoses;
 
   /// \brief Keep a mapping of canonical links to models that have this
   /// canonical link. Useful for updating model poses efficiently after a
   /// physics step
-  public: CanonicalLinkModelTracker canonicalLinkModelTracker;
+public:
+  CanonicalLinkModelTracker canonicalLinkModelTracker;
 
   /// \brief Keep track of non-static model world poses. Since non-static
   /// models may not move on a given iteration, we want to keep track of the
   /// most recent model world pose change that took place.
-  public: std::unordered_map<Entity, math::Pose3d> modelWorldPoses;
+public:
+  std::unordered_map<Entity, math::Pose3d> modelWorldPoses;
 
   /// \brief A map between model entity ids in the ECM to whether its battery
   /// has drained.
-  public: std::unordered_map<Entity, bool> entityOffMap;
+public:
+  std::unordered_map<Entity, bool> entityOffMap;
 
   /// \brief Entities whose pose commands have been processed and should be
   /// deleted the following iteration.
-  public: std::unordered_set<Entity> worldPoseCmdsToRemove;
+public:
+  std::unordered_set<Entity> worldPoseCmdsToRemove;
 
   /// \brief IDs of the ContactSurfaceHandler callbacks registered for worlds
-  public: std::unordered_map<Entity, std::string> worldContactCallbackIDs;
+public:
+  std::unordered_map<Entity, std::string> worldContactCallbackIDs;
 
   /// \brief used to store whether physics objects have been created.
-  public: bool initialized = false;
+public:
+  bool initialized = false;
 
   /// \brief Pointer to the underlying gz-physics Engine entity.
-  public: EnginePtrType engine = nullptr;
+public:
+  EnginePtrType engine = nullptr;
 
   /// \brief Vector3d equality comparison function.
-  public: std::function<bool(const math::Vector3d &, const math::Vector3d &)>
-          vec3Eql { [](const math::Vector3d &_a, const math::Vector3d &_b)
-                    {
-                      return _a.Equal(_b, 1e-6);
-                    }};
+public:
+  std::function<bool(const math::Vector3d &, const math::Vector3d &)> vec3Eql{
+      [](const math::Vector3d &_a, const math::Vector3d &_b) {
+        return _a.Equal(_b, 1e-6);
+      }};
 
   /// \brief Pose3d equality comparison function.
-  public: std::function<bool(const math::Pose3d &, const math::Pose3d &)>
-          pose3Eql { [](const math::Pose3d &_a, const math::Pose3d &_b)
-                     {
-                       return _a.Pos().Equal(_b.Pos(), 1e-6) &&
-                         _a.Rot().Equal(_b.Rot(), 1e-6);
-                     }};
+public:
+  std::function<bool(const math::Pose3d &, const math::Pose3d &)> pose3Eql{
+      [](const math::Pose3d &_a, const math::Pose3d &_b) {
+        return _a.Pos().Equal(_b.Pos(), 1e-6) && _a.Rot().Equal(_b.Rot(), 1e-6);
+      }};
 
   /// \brief AxisAlignedBox equality comparison function.
-  public: std::function<bool(const math::AxisAlignedBox &,
-          const math::AxisAlignedBox&)>
-          axisAlignedBoxEql { [](const math::AxisAlignedBox &_a,
-                                 const math::AxisAlignedBox &_b)
-                     {
-                       return _a == _b;
-                     }};
-
-  /// \brief msgs::Contacts equality comparison function.
-  public: std::function<bool(const msgs::Contacts &,
-          const msgs::Contacts &)>
-          contactsEql { [](const msgs::Contacts &_a,
-                          const msgs::Contacts &_b)
-                    {
-                      if (_a.contact_size() != _b.contact_size())
-                      {
-                        return false;
-                      }
-
-                      for (int i = 0; i < _a.contact_size(); ++i)
-                      {
-                        if (_a.contact(i).position_size() !=
-                            _b.contact(i).position_size())
-                        {
-                          return false;
-                        }
-
-                        for (int j = 0; j < _a.contact(i).position_size();
-                          ++j)
-                        {
-                          auto pos1 = _a.contact(i).position(j);
-                          auto pos2 = _b.contact(i).position(j);
-
-                          if (!math::equal(pos1.x(), pos2.x(), 1e-6) ||
-                              !math::equal(pos1.y(), pos2.y(), 1e-6) ||
-                              !math::equal(pos1.z(), pos2.z(), 1e-6))
-                          {
-                            return false;
-                          }
-                        }
-                      }
-                      return true;
-                    }};
-  /// \brief msgs::Wrench equality comparison function.
-  public: std::function<bool(const msgs::Wrench &, const msgs::Wrench &)>
-          wrenchEql{
-          [](const msgs::Wrench &_a, const msgs::Wrench &_b)
-          {
-            return math::equal(_a.torque().x(), _b.torque().x(), 1e-6) &&
-                   math::equal(_a.torque().y(), _b.torque().y(), 1e-6) &&
-                   math::equal(_a.torque().z(), _b.torque().z(), 1e-6) &&
-
-                   math::equal(_a.force().x(), _b.force().x(), 1e-6) &&
-                   math::equal(_a.force().y(), _b.force().y(), 1e-6) &&
-                   math::equal(_a.force().z(), _b.force().z(), 1e-6);
+public:
+  std::function<bool(const math::AxisAlignedBox &,
+                     const math::AxisAlignedBox &)>
+      axisAlignedBoxEql{
+          [](const math::AxisAlignedBox &_a, const math::AxisAlignedBox &_b) {
+            return _a == _b;
           }};
 
+  /// \brief msgs::Contacts equality comparison function.
+public:
+  std::function<bool(const msgs::Contacts &, const msgs::Contacts &)>
+      contactsEql{[](const msgs::Contacts &_a, const msgs::Contacts &_b) {
+        if (_a.contact_size() != _b.contact_size()) {
+          return false;
+        }
+
+        for (int i = 0; i < _a.contact_size(); ++i) {
+          if (_a.contact(i).position_size() != _b.contact(i).position_size()) {
+            return false;
+          }
+
+          for (int j = 0; j < _a.contact(i).position_size(); ++j) {
+            auto pos1 = _a.contact(i).position(j);
+            auto pos2 = _b.contact(i).position(j);
+
+            if (!math::equal(pos1.x(), pos2.x(), 1e-6) ||
+                !math::equal(pos1.y(), pos2.y(), 1e-6) ||
+                !math::equal(pos1.z(), pos2.z(), 1e-6)) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }};
+  /// \brief msgs::Wrench equality comparison function.
+public:
+  std::function<bool(const msgs::Wrench &, const msgs::Wrench &)> wrenchEql{
+      [](const msgs::Wrench &_a, const msgs::Wrench &_b) {
+        return math::equal(_a.torque().x(), _b.torque().x(), 1e-6) &&
+               math::equal(_a.torque().y(), _b.torque().y(), 1e-6) &&
+               math::equal(_a.torque().z(), _b.torque().z(), 1e-6) &&
+
+               math::equal(_a.force().x(), _b.force().x(), 1e-6) &&
+               math::equal(_a.force().y(), _b.force().y(), 1e-6) &&
+               math::equal(_a.force().z(), _b.force().z(), 1e-6);
+      }};
+
   /// \brief Environment variable which holds paths to look for engine plugins
-  public: std::string pluginPathEnv = "GZ_SIM_PHYSICS_ENGINE_PATH";
-  public: std::string pluginPathEnvDeprecated = \
-    "IGN_GAZEBO_PHYSICS_ENGINE_PATH";
+public:
+  std::string pluginPathEnv = "GZ_SIM_PHYSICS_ENGINE_PATH";
+
+public:
+  std::string pluginPathEnvDeprecated = "IGN_GAZEBO_PHYSICS_ENGINE_PATH";
 
   //////////////////////////////////////////////////
   ////////////// Optional Features /////////////////
@@ -473,387 +496,393 @@ class gz::sim::systems::PhysicsPrivate
   //////////////////////////////////////////////////
 
   // Gravity
-  public: struct GravityFeatureList
-    : physics::FeatureList<
-          MinimumFeatureList,
-          physics::Gravity>{};
+public:
+  struct GravityFeatureList
+      : physics::FeatureList<MinimumFeatureList, physics::Gravity> {};
 
   // Slip Compliance
 
   /// \brief Feature list to process `FrictionPyramidSlipCompliance` components.
-  public: struct FrictionPyramidSlipComplianceFeatureList
-      : physics::FeatureList<
-            MinimumFeatureList,
-            physics::GetShapeFrictionPyramidSlipCompliance,
-            physics::SetShapeFrictionPyramidSlipCompliance>{};
+public:
+  struct FrictionPyramidSlipComplianceFeatureList
+      : physics::FeatureList<MinimumFeatureList,
+                             physics::GetShapeFrictionPyramidSlipCompliance,
+                             physics::SetShapeFrictionPyramidSlipCompliance> {};
   //////////////////////////////////////////////////
   // Joints
 
   /// \brief Feature list to handle joints.
-  public: struct JointFeatureList : physics::FeatureList<
-            MinimumFeatureList,
-            physics::GetJointFromModel,
-            physics::GetBasicJointProperties,
-            physics::GetBasicJointState,
-            physics::SetBasicJointState>{};
+public:
+  struct JointFeatureList
+      : physics::FeatureList<MinimumFeatureList, physics::GetJointFromModel,
+                             physics::GetBasicJointProperties,
+                             physics::GetBasicJointState,
+                             physics::SetBasicJointState> {};
 
   /// \brief Feature list to construct joints
-  public: struct ConstructSdfJointFeatureList : gz::physics::FeatureList<
-            JointFeatureList,
-            gz::physics::sdf::ConstructSdfJoint>{};
+public:
+  struct ConstructSdfJointFeatureList
+      : gz::physics::FeatureList<JointFeatureList,
+                                 gz::physics::sdf::ConstructSdfJoint> {};
 
   /// \brief Feature list for mimic constraints
-  public: struct MimicConstraintJointFeatureList : gz::physics::FeatureList<
-            physics::SetMimicConstraintFeature>{};
+public:
+  struct MimicConstraintJointFeatureList
+      : gz::physics::FeatureList<physics::SetMimicConstraintFeature> {};
 
   //////////////////////////////////////////////////
   // Detachable joints
 
   /// \brief Feature list to process `DetachableJoint` components.
-  public: struct DetachableJointFeatureList : physics::FeatureList<
-            MinimumFeatureList,
-            physics::AttachFixedJointFeature,
-            physics::DetachJointFeature,
-            physics::SetJointTransformFromParentFeature>{};
+public:
+  struct DetachableJointFeatureList
+      : physics::FeatureList<MinimumFeatureList,
+                             physics::AttachFixedJointFeature,
+                             physics::DetachJointFeature,
+                             physics::SetJointTransformFromParentFeature> {};
 
   //////////////////////////////////////////////////
   // Joint transmitted wrench
   /// \brief Feature list for getting joint transmitted wrenches.
-  public: struct JointGetTransmittedWrenchFeatureList : physics::FeatureList<
-            physics::GetJointTransmittedWrench>{};
+public:
+  struct JointGetTransmittedWrenchFeatureList
+      : physics::FeatureList<physics::GetJointTransmittedWrench> {};
 
   //////////////////////////////////////////////////
   // Collisions
 
   /// \brief Feature list to handle collisions.
-  public: struct CollisionFeatureList : physics::FeatureList<
-            MinimumFeatureList,
-            physics::sdf::ConstructSdfCollision>{};
+public:
+  struct CollisionFeatureList
+      : physics::FeatureList<MinimumFeatureList,
+                             physics::sdf::ConstructSdfCollision> {};
 
   /// \brief Feature list to handle contacts information.
-  public: struct ContactFeatureList : physics::FeatureList<
-            CollisionFeatureList,
-            physics::GetContactsFromLastStepFeature>{};
+public:
+  struct ContactFeatureList
+      : physics::FeatureList<CollisionFeatureList,
+                             physics::GetContactsFromLastStepFeature> {};
 
   /// \brief Feature list to handle ray intersection information.
-  public: struct RayIntersectionFeatureList : physics::FeatureList<
-            MinimumFeatureList,
-            physics::GetRayIntersectionFromLastStepFeature>{};
+public:
+  struct RayIntersectionFeatureList
+      : physics::FeatureList<MinimumFeatureList,
+                             physics::GetRayIntersectionFromLastStepFeature> {};
 
   /// \brief Feature list to change contacts before they are applied to physics.
-  public: struct SetContactPropertiesCallbackFeatureList :
-            physics::FeatureList<
-              ContactFeatureList,
-              physics::SetContactPropertiesCallbackFeature>{};
+public:
+  struct SetContactPropertiesCallbackFeatureList
+      : physics::FeatureList<ContactFeatureList,
+                             physics::SetContactPropertiesCallbackFeature> {};
 
   /// \brief Collision type with collision features.
-  public: using ShapePtrType = physics::ShapePtr<
-            physics::FeaturePolicy3d, CollisionFeatureList>;
+public:
+  using ShapePtrType =
+      physics::ShapePtr<physics::FeaturePolicy3d, CollisionFeatureList>;
 
   /// \brief World type with just the minimum features. Non-pointer.
-  public: using WorldShapeType = physics::World<
-            physics::FeaturePolicy3d, ContactFeatureList>;
+public:
+  using WorldShapeType =
+      physics::World<physics::FeaturePolicy3d, ContactFeatureList>;
 
   //////////////////////////////////////////////////
   // Collision filtering with bitmasks
 
   /// \brief Feature list to filter collisions with bitmasks.
-  public: struct CollisionMaskFeatureList : physics::FeatureList<
-          CollisionFeatureList,
-          physics::CollisionFilterMaskFeature>{};
+public:
+  struct CollisionMaskFeatureList
+      : physics::FeatureList<CollisionFeatureList,
+                             physics::CollisionFilterMaskFeature> {};
 
   //////////////////////////////////////////////////
   // Link force
   /// \brief Feature list for applying forces to links.
-  public: struct LinkForceFeatureList : physics::FeatureList<
-            physics::AddLinkExternalForceTorque>{};
-
+public:
+  struct LinkForceFeatureList
+      : physics::FeatureList<physics::AddLinkExternalForceTorque> {};
 
   //////////////////////////////////////////////////
   // Model Bounding box
   /// \brief Feature list for model bounding box.
-  public: struct ModelBoundingBoxFeatureList : physics::FeatureList<
-            MinimumFeatureList,
-            physics::GetModelBoundingBox>{};
+public:
+  struct ModelBoundingBoxFeatureList
+      : physics::FeatureList<MinimumFeatureList, physics::GetModelBoundingBox> {
+  };
 
   //////////////////////////////////////////////////
   // Link Bounding box
   /// \brief Feature list for model bounding box.
-  public: struct LinkBoundingBoxFeatureList : physics::FeatureList<
-            MinimumFeatureList,
-            physics::GetLinkBoundingBox>{};
+public:
+  struct LinkBoundingBoxFeatureList
+      : physics::FeatureList<MinimumFeatureList, physics::GetLinkBoundingBox> {
+  };
+
+  //////////////////////////////////////////////////
+  // Set Link Inertial
+  /// \brief Feature list for setting link inertial properties.
+public:
+  struct SetLinkInertialFeatureList
+      : physics::FeatureList<physics::SetLinkInertial> {};
 
   //////////////////////////////////////////////////
   // Joint velocity command
   /// \brief Feature list for set joint velocity command.
-  public: struct JointVelocityCommandFeatureList : physics::FeatureList<
-            physics::SetJointVelocityCommandFeature>{};
-
+public:
+  struct JointVelocityCommandFeatureList
+      : physics::FeatureList<physics::SetJointVelocityCommandFeature> {};
 
   //////////////////////////////////////////////////
   // Joint position limits command
   /// \brief Feature list for setting joint position limits.
-  public: struct JointPositionLimitsCommandFeatureList : physics::FeatureList<
-            physics::SetJointPositionLimitsFeature>{};
-
+public:
+  struct JointPositionLimitsCommandFeatureList
+      : physics::FeatureList<physics::SetJointPositionLimitsFeature> {};
 
   //////////////////////////////////////////////////
   // Joint velocity limits command
   /// \brief Feature list for setting joint velocity limits.
-  public: struct JointVelocityLimitsCommandFeatureList : physics::FeatureList<
-            physics::SetJointVelocityLimitsFeature>{};
-
+public:
+  struct JointVelocityLimitsCommandFeatureList
+      : physics::FeatureList<physics::SetJointVelocityLimitsFeature> {};
 
   //////////////////////////////////////////////////
   // Joint effort limits command
   /// \brief Feature list for setting joint effort limits.
-  public: struct JointEffortLimitsCommandFeatureList : physics::FeatureList<
-            physics::SetJointEffortLimitsFeature>{};
-
+public:
+  struct JointEffortLimitsCommandFeatureList
+      : physics::FeatureList<physics::SetJointEffortLimitsFeature> {};
 
   //////////////////////////////////////////////////
   // World velocity command
-  public: struct WorldVelocityCommandFeatureList :
-            physics::FeatureList<
-              physics::SetFreeGroupWorldVelocity>{};
-
+public:
+  struct WorldVelocityCommandFeatureList
+      : physics::FeatureList<physics::SetFreeGroupWorldVelocity> {};
 
   //////////////////////////////////////////////////
   // Meshes
   /// \brief Feature list for meshes.
   /// Include MinimumFeatureList so created collision can be automatically
   /// up-cast.
-  public: struct MeshFeatureList : physics::FeatureList<
-            CollisionFeatureList,
-            physics::mesh::AttachMeshShapeFeature>{};
+public:
+  struct MeshFeatureList
+      : physics::FeatureList<CollisionFeatureList,
+                             physics::mesh::AttachMeshShapeFeature> {};
 
   //////////////////////////////////////////////////
   // Construct Links
   /// \brief Feature list for constructing links
-  public: struct ConstructSdfLinkFeatureList : gz::physics::FeatureList<
-            MinimumFeatureList,
-            gz::physics::sdf::ConstructSdfLink>{};
+public:
+  struct ConstructSdfLinkFeatureList
+      : gz::physics::FeatureList<MinimumFeatureList,
+                                 gz::physics::sdf::ConstructSdfLink> {};
 
   //////////////////////////////////////////////////
   // Heightmap
   /// \brief Feature list for heightmaps.
   /// Include MinimumFeatureList so created collision can be automatically
   /// up-cast.
-  public: struct HeightmapFeatureList : gz::physics::FeatureList<
+public:
+  struct HeightmapFeatureList
+      : gz::physics::FeatureList<
             CollisionFeatureList,
-            physics::heightmap::AttachHeightmapShapeFeature>{};
+            physics::heightmap::AttachHeightmapShapeFeature> {};
 
   //////////////////////////////////////////////////
   // Collision detector
   /// \brief Feature list for setting and getting the collision detector
-  public: struct CollisionDetectorFeatureList : gz::physics::FeatureList<
-            gz::physics::CollisionDetector>{};
+public:
+  struct CollisionDetectorFeatureList
+      : gz::physics::FeatureList<gz::physics::CollisionDetector> {};
 
   //////////////////////////////////////////////////
   // Solver
   /// \brief Feature list for setting and getting the solver
-  public: struct SolverFeatureList : gz::physics::FeatureList<
-            gz::physics::Solver>{};
+public:
+  struct SolverFeatureList : gz::physics::FeatureList<gz::physics::Solver> {};
 
   //////////////////////////////////////////////////
   // CollisionPairMaxContacts
   /// \brief Feature list for setting and getting the max total contacts for
   /// collision pairs
-  public: struct CollisionPairMaxContactsFeatureList :
-            gz::physics::FeatureList<
-            gz::physics::CollisionPairMaxContacts>{};
+public:
+  struct CollisionPairMaxContactsFeatureList
+      : gz::physics::FeatureList<gz::physics::CollisionPairMaxContacts> {};
 
   //////////////////////////////////////////////////
   // Nested Models
 
   /// \brief Feature list to construct nested models
-  public: struct NestedModelFeatureList : physics::FeatureList<
-            MinimumFeatureList,
-            physics::sdf::ConstructSdfNestedModel>{};
+public:
+  struct NestedModelFeatureList
+      : physics::FeatureList<MinimumFeatureList,
+                             physics::sdf::ConstructSdfNestedModel> {};
 
   //////////////////////////////////////////////////
   // World models (used for world joints)
-  public: struct WorldModelFeatureList : physics::FeatureList<
-            MinimumFeatureList,
-            physics::WorldModelFeature>{};
+public:
+  struct WorldModelFeatureList
+      : physics::FeatureList<MinimumFeatureList, physics::WorldModelFeature> {};
 
   //////////////////////////////////////////////////
   /// \brief World EntityFeatureMap
-  public: using WorldEntityMap = EntityFeatureMap3d<
-          physics::World,
-          MinimumFeatureList,
-          CollisionFeatureList,
-          ContactFeatureList,
-          GravityFeatureList,
-          RayIntersectionFeatureList,
-          SetContactPropertiesCallbackFeatureList,
-          NestedModelFeatureList,
-          CollisionDetectorFeatureList,
-          SolverFeatureList,
-          WorldModelFeatureList,
-          CollisionPairMaxContactsFeatureList
-          >;
+public:
+  using WorldEntityMap = EntityFeatureMap3d<
+      physics::World, MinimumFeatureList, CollisionFeatureList,
+      ContactFeatureList, GravityFeatureList, RayIntersectionFeatureList,
+      SetContactPropertiesCallbackFeatureList, NestedModelFeatureList,
+      CollisionDetectorFeatureList, SolverFeatureList, WorldModelFeatureList,
+      CollisionPairMaxContactsFeatureList>;
 
   /// \brief A map between world entity ids in the ECM to World Entities in
   /// gz-physics.
-  public: WorldEntityMap entityWorldMap;
+public:
+  WorldEntityMap entityWorldMap;
 
   /// \brief Model EntityFeatureMap
-  public: using ModelEntityMap = EntityFeatureMap3d<
-            physics::Model,
-            MinimumFeatureList,
-            JointFeatureList,
-            ModelBoundingBoxFeatureList,
-            NestedModelFeatureList,
-            ConstructSdfLinkFeatureList,
-            ConstructSdfJointFeatureList>;
+public:
+  using ModelEntityMap =
+      EntityFeatureMap3d<physics::Model, MinimumFeatureList, JointFeatureList,
+                         ModelBoundingBoxFeatureList, NestedModelFeatureList,
+                         ConstructSdfLinkFeatureList,
+                         ConstructSdfJointFeatureList>;
 
   /// \brief A map between model entity ids in the ECM to Model Entities in
   /// gz-physics.
-  public: ModelEntityMap entityModelMap;
+public:
+  ModelEntityMap entityModelMap;
 
   /// \brief Link EntityFeatureMap
-  public: using EntityLinkMap = EntityFeatureMap3d<
-            physics::Link,
-            MinimumFeatureList,
-            DetachableJointFeatureList,
-            CollisionFeatureList,
-            HeightmapFeatureList,
-            LinkForceFeatureList,
-            MeshFeatureList,
-            LinkBoundingBoxFeatureList>;
+public:
+  using EntityLinkMap = EntityFeatureMap3d<
+      physics::Link, MinimumFeatureList, DetachableJointFeatureList,
+      CollisionFeatureList, HeightmapFeatureList, LinkForceFeatureList,
+      MeshFeatureList, LinkBoundingBoxFeatureList, SetLinkInertialFeatureList>;
 
   /// \brief A map between link entity ids in the ECM to Link Entities in
   /// gz-physics.
-  public: EntityLinkMap entityLinkMap;
+public:
+  EntityLinkMap entityLinkMap;
 
   /// \brief Joint EntityFeatureMap
-  public: using EntityJointMap = EntityFeatureMap3d<
-            physics::Joint,
-            JointFeatureList,
-            MimicConstraintJointFeatureList,
-            JointVelocityCommandFeatureList,
-            JointGetTransmittedWrenchFeatureList,
-            JointPositionLimitsCommandFeatureList,
-            JointVelocityLimitsCommandFeatureList,
-            JointEffortLimitsCommandFeatureList
-            >;
+public:
+  using EntityJointMap = EntityFeatureMap3d<
+      physics::Joint, JointFeatureList, MimicConstraintJointFeatureList,
+      JointVelocityCommandFeatureList, JointGetTransmittedWrenchFeatureList,
+      JointPositionLimitsCommandFeatureList,
+      JointVelocityLimitsCommandFeatureList,
+      JointEffortLimitsCommandFeatureList>;
 
   /// \brief A map between joint entity ids in the ECM to Joint Entities in
   /// gz-physics
-  public: EntityJointMap entityJointMap;
+public:
+  EntityJointMap entityJointMap;
 
-  /// \brief A separate map for detachable joints that don't need full joint features
-  public: using EntityDetachableJointMap = EntityFeatureMap3d<
-            physics::Joint,
-            DetachableJointFeatureList
-            >;
+  /// \brief A separate map for detachable joints that don't need full joint
+  /// features
+public:
+  using EntityDetachableJointMap =
+      EntityFeatureMap3d<physics::Joint, DetachableJointFeatureList>;
 
-  /// \brief A map between detachable joint entity ids in the ECM to Joint Entities in
-  /// gz-physics
-  public: EntityDetachableJointMap entityDetachableJointMap;
+  /// \brief A map between detachable joint entity ids in the ECM to Joint
+  /// Entities in gz-physics
+public:
+  EntityDetachableJointMap entityDetachableJointMap;
 
   /// \brief Collision EntityFeatureMap
-  public: using EntityCollisionMap = EntityFeatureMap3d<
-            physics::Shape,
-            CollisionFeatureList,
-            ContactFeatureList,
-            CollisionMaskFeatureList,
-            FrictionPyramidSlipComplianceFeatureList
-            >;
+public:
+  using EntityCollisionMap =
+      EntityFeatureMap3d<physics::Shape, CollisionFeatureList,
+                         ContactFeatureList, CollisionMaskFeatureList,
+                         FrictionPyramidSlipComplianceFeatureList>;
 
   /// \brief A map between collision entity ids in the ECM to Shape Entities in
   /// gz-physics.
-  public: EntityCollisionMap entityCollisionMap;
+public:
+  EntityCollisionMap entityCollisionMap;
 
   /// \brief FreeGroup EntityFeatureMap
-  public: using EntityFreeGroupMap = EntityFeatureMap3d<
-            physics::FreeGroup,
-            MinimumFeatureList,
-            WorldVelocityCommandFeatureList
-            >;
+public:
+  using EntityFreeGroupMap =
+      EntityFeatureMap3d<physics::FreeGroup, MinimumFeatureList,
+                         WorldVelocityCommandFeatureList>;
 
   /// \brief A map between collision entity ids in the ECM to FreeGroup Entities
   /// in gz-physics.
-  public: EntityFreeGroupMap entityFreeGroupMap;
+public:
+  EntityFreeGroupMap entityFreeGroupMap;
 
   /// \brief Event manager from simulation runner.
-  public: EventManager *eventManager = nullptr;
+public:
+  EventManager *eventManager = nullptr;
 
   /// \brief Keep track of what entities use customized contact surfaces.
   /// Map keys are expected to be world entities so that we keep a set of
   /// entities with customizations per world.
-  public: std::unordered_map<Entity, std::unordered_set<Entity>>
-    customContactSurfaceEntities;
+public:
+  std::unordered_map<Entity, std::unordered_set<Entity>>
+      customContactSurfaceEntities;
 
   /// \brief Set of links that were added to an existing model. This set
   /// is used to track links that were added to an existing model, such as
   /// through the GUI model editor, so that we can avoid premature creation
   /// of links and collision elements. This also lets us suppress some
   /// invalid error messages.
-  public: std::set<Entity> linkAddedToModel;
+public:
+  std::set<Entity> linkAddedToModel;
 
   /// \brief Set of joints that were added to an existing model. This set
   /// is used to track joints that were added to an existing model, such as
   /// through the GUI model editor, so that we can avoid premature creation
   /// of joints. This also lets us suppress some invalid error messages.
-  public: std::set<Entity> jointAddedToModel;
+public:
+  std::set<Entity> jointAddedToModel;
 
   /// \brief Flag to store whether the names of colliding entities should
   /// be populated in the contact points.
-  public: bool contactsEntityNames = true;
+public:
+  bool contactsEntityNames = true;
 };
 
 //////////////////////////////////////////////////
-Physics::Physics() : System(), dataPtr(std::make_unique<PhysicsPrivate>())
-{
-}
+Physics::Physics() : System(), dataPtr(std::make_unique<PhysicsPrivate>()) {}
 
 //////////////////////////////////////////////////
 void Physics::Configure(const Entity &_entity,
-    const std::shared_ptr<const sdf::Element> &_sdf,
-    EntityComponentManager &_ecm,
-    EventManager &_eventMgr)
-{
+                        const std::shared_ptr<const sdf::Element> &_sdf,
+                        EntityComponentManager &_ecm, EventManager &_eventMgr) {
   std::string pluginLib;
 
   // 1. Engine from component (from command line / ServerConfig)
   auto engineComp = _ecm.Component<components::PhysicsEnginePlugin>(_entity);
-  if (engineComp && !engineComp->Data().empty())
-  {
+  if (engineComp && !engineComp->Data().empty()) {
     pluginLib = engineComp->Data();
   }
   // 2. Engine from SDF
-  else if (_sdf->HasElement("engine"))
-  {
+  else if (_sdf->HasElement("engine")) {
     auto sdfClone = _sdf->Clone();
     auto engineElem = sdfClone->GetElement("engine");
     pluginLib = engineElem->Get<std::string>("filename", pluginLib).first;
   }
 
   // 3. Use DART by default
-  if (pluginLib.empty())
-  {
+  if (pluginLib.empty()) {
     pluginLib = "gz-physics-dartsim-plugin";
   }
 
   // Update component
-  if (!engineComp)
-  {
+  if (!engineComp) {
     _ecm.CreateComponent(_entity, components::PhysicsEnginePlugin(pluginLib));
-  }
-  else
-  {
-    engineComp->SetData(pluginLib,
-        [](const std::string &_a, const std::string &_b){return _a == _b;});
+  } else {
+    engineComp->SetData(
+        pluginLib,
+        [](const std::string &_a, const std::string &_b) { return _a == _b; });
   }
 
   // Check if entity names should be populated in contact points.
   auto contactsElement = _sdf->FindElement("contacts");
-  if (contactsElement)
-  {
-    this->dataPtr->contactsEntityNames = contactsElement->Get<bool>(
-      "include_entity_names", true).first;
+  if (contactsElement) {
+    this->dataPtr->contactsEntityNames =
+        contactsElement->Get<bool>("include_entity_names", true).first;
   }
 
   // Find engine shared library
@@ -866,11 +895,10 @@ void Physics::Configure(const Entity &_entity,
 
   auto pathToLib = systemPaths.FindSharedLibrary(pluginLib);
 
-  if (pathToLib.empty())
-  {
+  if (pathToLib.empty()) {
     gzerr << "Failed to find plugin [" << pluginLib
-    << "]. Have you checked the " << this->dataPtr->pluginPathEnv
-    << " environment variable?" << std::endl;
+          << "]. Have you checked the " << this->dataPtr->pluginPathEnv
+          << " environment variable?" << std::endl;
 
     return;
   }
@@ -878,42 +906,36 @@ void Physics::Configure(const Entity &_entity,
   // Load engine plugin
   plugin::Loader pluginLoader;
   auto plugins = pluginLoader.LoadLib(pathToLib);
-  if (plugins.empty())
-  {
+  if (plugins.empty()) {
     gzerr << "Unable to load the [" << pathToLib << "] library.\n";
     return;
   }
 
   auto classNames = pluginLoader.PluginsImplementing<
-      physics::ForwardStep::Implementation<
-      physics::FeaturePolicy3d>>();
-  if (classNames.empty())
-  {
+      physics::ForwardStep::Implementation<physics::FeaturePolicy3d>>();
+  if (classNames.empty()) {
     gzerr << "No physics plugins found in library [" << pathToLib << "]."
-           << std::endl;
+          << std::endl;
     return;
   }
 
   // Get the first plugin that works
-  for (auto className : classNames)
-  {
+  for (auto className : classNames) {
     auto plugin = pluginLoader.Instantiate(className);
 
-    if (!plugin)
-    {
+    if (!plugin) {
       gzwarn << "Failed to instantiate [" << className << "] from ["
-              << pathToLib << "]" << std::endl;
+             << pathToLib << "]" << std::endl;
       continue;
     }
 
     this->dataPtr->engine = physics::RequestEngine<
-      physics::FeaturePolicy3d,
-      PhysicsPrivate::MinimumFeatureList>::From(plugin);
+        physics::FeaturePolicy3d,
+        PhysicsPrivate::MinimumFeatureList>::From(plugin);
 
-    if (nullptr != this->dataPtr->engine)
-    {
-      gzdbg << "Loaded [" << className << "] from library ["
-             << pathToLib << "]" << std::endl;
+    if (nullptr != this->dataPtr->engine) {
+      gzdbg << "Loaded [" << className << "] from library [" << pathToLib << "]"
+            << std::endl;
       break;
     }
 
@@ -922,20 +944,17 @@ void Physics::Configure(const Entity &_entity,
         PhysicsPrivate::MinimumFeatureList>::MissingFeatureNames(plugin);
 
     std::stringstream msg;
-    msg << "Plugin [" << className << "] misses required features:"
-        << std::endl;
-    for (auto feature : missingFeatures)
-    {
+    msg << "Plugin [" << className
+        << "] misses required features:" << std::endl;
+    for (auto feature : missingFeatures) {
       msg << "- " << feature << std::endl;
     }
     gzwarn << msg.str();
   }
 
-  if (nullptr == this->dataPtr->engine)
-  {
-    gzerr << "Failed to load a valid physics engine from [" << pathToLib
-           << "]."
-           << std::endl;
+  if (nullptr == this->dataPtr->engine) {
+    gzerr << "Failed to load a valid physics engine from [" << pathToLib << "]."
+          << std::endl;
     return;
   }
 
@@ -946,18 +965,15 @@ void Physics::Configure(const Entity &_entity,
 Physics::~Physics() = default;
 
 //////////////////////////////////////////////////
-void Physics::Update(const UpdateInfo &_info, EntityComponentManager &_ecm)
-{
+void Physics::Update(const UpdateInfo &_info, EntityComponentManager &_ecm) {
   GZ_PROFILE("Physics::Update");
 
-  if (this->dataPtr->engine)
-  {
+  if (this->dataPtr->engine) {
     this->dataPtr->CreatePhysicsEntities(_ecm);
     this->dataPtr->UpdatePhysics(_ecm);
     gz::physics::ForwardStep::Output stepOutput;
     // Only step if not paused.
-    if (!_info.paused)
-    {
+    if (!_info.paused) {
       stepOutput = this->dataPtr->Step(_info.dt);
     }
     auto changedLinks = this->dataPtr->ChangedLinks(_ecm, stepOutput);
@@ -971,12 +987,10 @@ void Physics::Update(const UpdateInfo &_info, EntityComponentManager &_ecm)
 }
 
 //////////////////////////////////////////////////
-void Physics::Reset(const UpdateInfo &, EntityComponentManager &_ecm)
-{
+void Physics::Reset(const UpdateInfo &, EntityComponentManager &_ecm) {
   GZ_PROFILE("Physics::Reset");
 
-  if (this->dataPtr->engine)
-  {
+  if (this->dataPtr->engine) {
     gzdbg << "Resetting Physics\n";
     this->dataPtr->ResetPhysics(_ecm);
   }
@@ -984,8 +998,7 @@ void Physics::Reset(const UpdateInfo &, EntityComponentManager &_ecm)
 
 //////////////////////////////////////////////////
 void PhysicsPrivate::CreatePhysicsEntities(const EntityComponentManager &_ecm,
-                                           bool _warnIfEntityExists)
-{
+                                           bool _warnIfEntityExists) {
   // Clear the set of links that were added to a model.
   this->linkAddedToModel.clear();
   this->jointAddedToModel.clear();
@@ -1001,23 +1014,18 @@ void PhysicsPrivate::CreatePhysicsEntities(const EntityComponentManager &_ecm,
 
 //////////////////////////////////////////////////
 void PhysicsPrivate::CreateWorldEntities(const EntityComponentManager &_ecm,
-                                         bool _warnIfEntityExists)
-{
+                                         bool _warnIfEntityExists) {
   // Get all the new worlds
   _ecm.EachNew<components::World, components::Name, components::Gravity>(
-      [&](const Entity &_entity,
-        const components::World * /* _world */,
-        const components::Name *_name,
-        const components::Gravity *_gravity)->bool
-      {
+      [&](const Entity &_entity, const components::World * /* _world */,
+          const components::Name *_name,
+          const components::Gravity *_gravity) -> bool {
         // Check if world already exists
-        if (this->entityWorldMap.HasEntity(_entity))
-        {
-          if (_warnIfEntityExists)
-          {
+        if (this->entityWorldMap.HasEntity(_entity)) {
+          if (_warnIfEntityExists) {
             gzwarn << "World entity [" << _entity
-                    << "] marked as new, but it's already on the map."
-                    << std::endl;
+                   << "] marked as new, but it's already on the map."
+                   << std::endl;
           }
           return true;
         }
@@ -1031,87 +1039,66 @@ void PhysicsPrivate::CreateWorldEntities(const EntityComponentManager &_ecm,
         // Optional world features
         auto collisionDetectorComp =
             _ecm.Component<components::PhysicsCollisionDetector>(_entity);
-        if (collisionDetectorComp)
-        {
+        if (collisionDetectorComp) {
           auto collisionDetectorFeature =
               this->entityWorldMap.EntityCast<CollisionDetectorFeatureList>(
-              _entity);
-          if (!collisionDetectorFeature)
-          {
+                  _entity);
+          if (!collisionDetectorFeature) {
             static bool informed{false};
-            if (!informed)
-            {
+            if (!informed) {
               gzdbg << "Attempting to set physics options, but the "
-                     << "phyiscs engine doesn't support feature "
-                     << "[CollisionDetectorFeature]. Options will be ignored."
-                     << std::endl;
+                    << "phyiscs engine doesn't support feature "
+                    << "[CollisionDetectorFeature]. Options will be ignored."
+                    << std::endl;
               informed = true;
             }
-          }
-          else
-          {
+          } else {
             collisionDetectorFeature->SetCollisionDetector(
                 collisionDetectorComp->Data());
           }
         }
 
-        auto solverComp =
-            _ecm.Component<components::PhysicsSolver>(_entity);
-        if (solverComp)
-        {
+        auto solverComp = _ecm.Component<components::PhysicsSolver>(_entity);
+        if (solverComp) {
           auto solverFeature =
-              this->entityWorldMap.EntityCast<SolverFeatureList>(
-              _entity);
-          if (!solverFeature)
-          {
+              this->entityWorldMap.EntityCast<SolverFeatureList>(_entity);
+          if (!solverFeature) {
             static bool informed{false};
-            if (!informed)
-            {
+            if (!informed) {
               gzdbg << "Attempting to set physics options, but the "
-                     << "phyiscs engine doesn't support feature "
-                     << "[SolverFeature]. Options will be ignored."
-                     << std::endl;
+                    << "phyiscs engine doesn't support feature "
+                    << "[SolverFeature]. Options will be ignored." << std::endl;
               informed = true;
             }
-          }
-          else
-          {
+          } else {
             solverFeature->SetSolver(solverComp->Data());
           }
         }
 
-        auto physicsComp =
-            _ecm.Component<components::Physics>(_entity);
-        if (physicsComp)
-        {
+        auto physicsComp = _ecm.Component<components::Physics>(_entity);
+        if (physicsComp) {
           auto maxContactsFeature =
-              this->entityWorldMap.EntityCast<
-              CollisionPairMaxContactsFeatureList>(_entity);
-          if (!maxContactsFeature)
-          {
+              this->entityWorldMap
+                  .EntityCast<CollisionPairMaxContactsFeatureList>(_entity);
+          if (!maxContactsFeature) {
             static bool informed{false};
-            if (!informed)
-            {
+            if (!informed) {
               gzdbg << "Attempting to set physics options, but the "
-                     << "phyiscs engine doesn't support feature "
-                     << "[CollisionPairMaxContacts]. "
-                     << "Options will be ignored."
-                     << std::endl;
+                    << "phyiscs engine doesn't support feature "
+                    << "[CollisionPairMaxContacts]. "
+                    << "Options will be ignored." << std::endl;
               informed = true;
             }
-          }
-          else
-          {
+          } else {
             maxContactsFeature->SetCollisionPairMaxContacts(
-              physicsComp->Data().MaxContacts());
+                physicsComp->Data().MaxContacts());
           }
         }
 
         // World Model proxy (used for joints directly under <world> in SDF)
         auto worldModelFeature =
             this->entityWorldMap.EntityCast<WorldModelFeatureList>(_entity);
-        if (worldModelFeature)
-        {
+        if (worldModelFeature) {
           auto modelPtrPhys = worldModelFeature->GetWorldModel();
           this->entityModelMap.AddEntity(_entity, modelPtrPhys);
         }
@@ -1122,27 +1109,21 @@ void PhysicsPrivate::CreateWorldEntities(const EntityComponentManager &_ecm,
 
 //////////////////////////////////////////////////
 void PhysicsPrivate::CreateModelEntities(const EntityComponentManager &_ecm,
-                                         bool _warnIfEntityExists)
-{
+                                         bool _warnIfEntityExists) {
   _ecm.EachNew<components::Model, components::Name, components::Pose,
-            components::ParentEntity>(
-      [&](const Entity &_entity,
-          const components::Model *,
-          const components::Name *_name,
-          const components::Pose *_pose,
-          const components::ParentEntity *_parent)->bool
-      {
+               components::ParentEntity>(
+      [&](const Entity &_entity, const components::Model *,
+          const components::Name *_name, const components::Pose *_pose,
+          const components::ParentEntity *_parent) -> bool {
         if (_ecm.EntityHasComponentType(_entity, components::Recreate::typeId))
           return true;
 
         // Check if model already exists
-        if (this->entityModelMap.HasEntity(_entity))
-        {
-          if (_warnIfEntityExists)
-          {
+        if (this->entityModelMap.HasEntity(_entity)) {
+          if (_warnIfEntityExists) {
             gzwarn << "Model entity [" << _entity
-                    << "] marked as new, but it's already on the map."
-                    << std::endl;
+                   << "] marked as new, but it's already on the map."
+                   << std::endl;
           }
           return true;
         }
@@ -1151,8 +1132,7 @@ void PhysicsPrivate::CreateModelEntities(const EntityComponentManager &_ecm,
         // Check if parent world / model exists
         sdf::Model model;
         if (const auto *modelSdfComp =
-            _ecm.Component<components::ModelSdf>(_entity))
-        {
+                _ecm.Component<components::ModelSdf>(_entity)) {
           model = modelSdfComp->Data();
         }
 
@@ -1167,79 +1147,62 @@ void PhysicsPrivate::CreateModelEntities(const EntityComponentManager &_ecm,
         root.UpdateGraphs();
 
         auto staticComp = _ecm.Component<components::Static>(_entity);
-        if (staticComp && staticComp->Data())
-        {
+        if (staticComp && staticComp->Data()) {
           model.SetStatic(staticComp->Data());
           this->staticEntities.insert(_entity);
         }
         auto selfCollideComp = _ecm.Component<components::SelfCollide>(_entity);
-        if (selfCollideComp && selfCollideComp ->Data())
-        {
+        if (selfCollideComp && selfCollideComp->Data()) {
           model.SetSelfCollide(selfCollideComp->Data());
         }
 
         // check if parent is a world
-        if (auto worldPtrPhys =
-                this->entityWorldMap.Get(_parent->Data()))
-        {
+        if (auto worldPtrPhys = this->entityWorldMap.Get(_parent->Data())) {
           // Use the ConstructNestedModel feature for nested models
-          if (model.ModelCount() > 0)
-          {
+          if (model.ModelCount() > 0) {
             auto nestedModelFeature =
                 this->entityWorldMap.EntityCast<NestedModelFeatureList>(
                     _parent->Data());
-            if (!nestedModelFeature)
-            {
+            if (!nestedModelFeature) {
               static bool informed{false};
-              if (!informed)
-              {
+              if (!informed) {
                 gzdbg << "Attempting to construct nested models, but the "
-                       << "phyiscs engine doesn't support feature "
-                       << "[ConstructSdfNestedModelFeature]. "
-                       << "Nested model will be ignored."
-                       << std::endl;
+                      << "phyiscs engine doesn't support feature "
+                      << "[ConstructSdfNestedModelFeature]. "
+                      << "Nested model will be ignored." << std::endl;
                 informed = true;
               }
               return true;
             }
             auto modelPtrPhys =
-              nestedModelFeature->ConstructNestedModel(*root.Model());
-            if (modelPtrPhys)
-            {
+                nestedModelFeature->ConstructNestedModel(*root.Model());
+            if (modelPtrPhys) {
               this->entityModelMap.AddEntity(_entity, modelPtrPhys);
-              this->topLevelModelMap.insert(std::make_pair(_entity,
-                  topLevelModel(_entity, _ecm)));
+              this->topLevelModelMap.insert(
+                  std::make_pair(_entity, topLevelModel(_entity, _ecm)));
             }
-          }
-          else
-          {
+          } else {
             auto modelPtrPhys = worldPtrPhys->ConstructModel(*root.Model());
-            if (modelPtrPhys)
-            {
+            if (modelPtrPhys) {
               this->entityModelMap.AddEntity(_entity, modelPtrPhys);
-              this->topLevelModelMap.insert(std::make_pair(_entity,
-                  topLevelModel(_entity, _ecm)));
+              this->topLevelModelMap.insert(
+                  std::make_pair(_entity, topLevelModel(_entity, _ecm)));
             }
           }
         }
         // check if parent is a model (nested model)
-        else
-        {
-          if (auto parentPtrPhys = this->entityModelMap.Get(_parent->Data()))
-          {
+        else {
+          if (auto parentPtrPhys = this->entityModelMap.Get(_parent->Data())) {
             auto nestedModelFeature =
                 this->entityModelMap.EntityCast<NestedModelFeatureList>(
                     _parent->Data());
-            if (!nestedModelFeature)
-            {
+            if (!nestedModelFeature) {
               static bool informed{false};
-              if (!informed)
-              {
+              if (!informed) {
                 gzdbg << "Attempting to construct nested models, but the "
-                       << "physics engine doesn't support feature "
-                       << "[ConstructSdfNestedModelFeature]. "
-                       << "Nested model will be ignored."
-                       << std::endl;
+                      << "physics engine doesn't support feature "
+                      << "[ConstructSdfNestedModelFeature]. "
+                      << "Nested model will be ignored." << std::endl;
                 informed = true;
               }
               return true;
@@ -1247,31 +1210,24 @@ void PhysicsPrivate::CreateModelEntities(const EntityComponentManager &_ecm,
 
             // override static property only if parent is static.
             auto parentStaticComp =
-              _ecm.Component<components::Static>(_parent->Data());
-            if (parentStaticComp && parentStaticComp->Data())
-            {
+                _ecm.Component<components::Static>(_parent->Data());
+            if (parentStaticComp && parentStaticComp->Data()) {
               model.SetStatic(true);
               this->staticEntities.insert(_entity);
             }
 
             auto modelPtrPhys = nestedModelFeature->ConstructNestedModel(model);
-            if (modelPtrPhys)
-            {
+            if (modelPtrPhys) {
               this->entityModelMap.AddEntity(_entity, modelPtrPhys);
-              this->topLevelModelMap.insert(std::make_pair(_entity,
-                  topLevelModel(_entity, _ecm)));
-            }
-            else
-            {
+              this->topLevelModelMap.insert(
+                  std::make_pair(_entity, topLevelModel(_entity, _ecm)));
+            } else {
               gzerr << "Model: '" << _name->Data() << "' not loaded. "
-                     << "Failed to create nested model."
-                     << std::endl;
+                    << "Failed to create nested model." << std::endl;
             }
-          }
-          else
-          {
+          } else {
             gzwarn << "Model's parent entity [" << _parent->Data()
-                    << "] not found on world / model map." << std::endl;
+                   << "] not found on world / model map." << std::endl;
             return true;
           }
         }
@@ -1282,22 +1238,17 @@ void PhysicsPrivate::CreateModelEntities(const EntityComponentManager &_ecm,
 
 //////////////////////////////////////////////////
 void PhysicsPrivate::CreateLinkEntities(const EntityComponentManager &_ecm,
-                                        bool _warnIfEntityExists)
-{
+                                        bool _warnIfEntityExists) {
   _ecm.EachNew<components::Link, components::Name, components::Pose,
-            components::ParentEntity>(
-      [&](const Entity &_entity,
-        const components::Link * /* _link */,
-        const components::Name *_name,
-        const components::Pose *_pose,
-        const components::ParentEntity *_parent)->bool
-      {
+               components::ParentEntity>(
+      [&](const Entity &_entity, const components::Link * /* _link */,
+          const components::Name *_name, const components::Pose *_pose,
+          const components::ParentEntity *_parent) -> bool {
         // If the parent model is scheduled for recreation, then do not
         // try to create a new link. This situation can occur when a link
         // is added to a model from the GUI model editor.
         if (_ecm.EntityHasComponentType(_parent->Data(),
-              components::Recreate::typeId))
-        {
+                                        components::Recreate::typeId)) {
           // Add this entity to the set of newly added links to existing
           // models.
           this->linkAddedToModel.insert(_entity);
@@ -1305,13 +1256,11 @@ void PhysicsPrivate::CreateLinkEntities(const EntityComponentManager &_ecm,
         }
 
         // Check if link already exists
-        if (this->entityLinkMap.HasEntity(_entity))
-        {
-          if (_warnIfEntityExists)
-          {
+        if (this->entityLinkMap.HasEntity(_entity)) {
+          if (_warnIfEntityExists) {
             gzwarn << "Link entity [" << _entity
-                    << "] marked as new, but it's already on the map."
-                    << std::endl;
+                   << "] marked as new, but it's already on the map."
+                   << std::endl;
           }
           return true;
         }
@@ -1319,31 +1268,29 @@ void PhysicsPrivate::CreateLinkEntities(const EntityComponentManager &_ecm,
         // TODO(anyone) Don't load links unless they have collisions
 
         // Check if parent model exists
-        if (!this->entityModelMap.HasEntity(_parent->Data()))
-        {
+        if (!this->entityModelMap.HasEntity(_parent->Data())) {
           gzwarn << "Link's parent entity [" << _parent->Data()
-                  << "] not found on model map." << std::endl;
+                 << "] not found on model map." << std::endl;
           return true;
         }
         auto basicModelPtrPhys = this->entityModelMap.Get(_parent->Data());
 
-        if (const auto existingLink = basicModelPtrPhys->GetLink(_name->Data()))
-        {
+        if (const auto existingLink =
+                basicModelPtrPhys->GetLink(_name->Data())) {
           // No need to create this link because it was already created when
           // parsing the model (links in models are required to have unique
           // names). Instead we will register its existence and move along.
           this->entityLinkMap.AddEntity(_entity, existingLink);
           this->topLevelModelMap.insert(
-            std::make_pair(_entity, topLevelModel(_entity, _ecm)));
+              std::make_pair(_entity, topLevelModel(_entity, _ecm)));
           return true;
         }
 
         auto modelPtrPhys =
-            this->entityModelMap
-              .EntityCast<ConstructSdfLinkFeatureList>(_parent->Data());
+            this->entityModelMap.EntityCast<ConstructSdfLinkFeatureList>(
+                _parent->Data());
 
-        if (!modelPtrPhys)
-        {
+        if (!modelPtrPhys) {
           gzwarn << "Cannot create a new link [" << _name->Data() << "] "
                  << "because the physics engine plugin does not support "
                  << "link construction during runtime" << std::endl;
@@ -1356,48 +1303,43 @@ void PhysicsPrivate::CreateLinkEntities(const EntityComponentManager &_ecm,
         link.SetPoseRelativeTo("");
 
         if (this->staticEntities.find(_parent->Data()) !=
-            this->staticEntities.end())
-        {
+            this->staticEntities.end()) {
           this->staticEntities.insert(_entity);
         }
 
         // get link inertial
         auto inertial = _ecm.Component<components::Inertial>(_entity);
-        if (inertial)
-        {
+        if (inertial) {
           link.SetInertial(inertial->Data());
         }
 
         // get link gravity
         const components::GravityEnabled *gravityEnabled =
             _ecm.Component<components::GravityEnabled>(_entity);
-        if (nullptr != gravityEnabled)
-        {
+        if (nullptr != gravityEnabled) {
           // gravityEnabled set in SdfEntityCreator::CreateEntities()
           link.SetEnableGravity(gravityEnabled->Data());
         }
 
         auto constructLinkFeature =
-          this->entityModelMap.EntityCast<ConstructSdfLinkFeatureList>(
-            _parent->Data());
+            this->entityModelMap.EntityCast<ConstructSdfLinkFeatureList>(
+                _parent->Data());
 
-        if (!constructLinkFeature)
-        {
-            static bool informed{false};
-            if (!informed)
-            {
-              gzdbg << "Attempting to construct sdf link, but the "
-                     << "physics engine doesn't support feature "
-                     << "[ConstructSdfLinkFeature]." << std::endl;
-              informed = true;
-            }
-            return true;
+        if (!constructLinkFeature) {
+          static bool informed{false};
+          if (!informed) {
+            gzdbg << "Attempting to construct sdf link, but the "
+                  << "physics engine doesn't support feature "
+                  << "[ConstructSdfLinkFeature]." << std::endl;
+            informed = true;
+          }
+          return true;
         }
 
         auto linkPtrPhys = constructLinkFeature->ConstructLink(link);
         this->entityLinkMap.AddEntity(_entity, linkPtrPhys);
-        this->topLevelModelMap.insert(std::make_pair(_entity,
-            topLevelModel(_entity, _ecm)));
+        this->topLevelModelMap.insert(
+            std::make_pair(_entity, topLevelModel(_entity, _ecm)));
 
         return true;
       });
@@ -1405,58 +1347,49 @@ void PhysicsPrivate::CreateLinkEntities(const EntityComponentManager &_ecm,
 
 //////////////////////////////////////////////////
 void PhysicsPrivate::CreateCollisionEntities(const EntityComponentManager &_ecm,
-                                             bool _warnIfEntityExists)
-{
+                                             bool _warnIfEntityExists) {
   _ecm.EachNew<components::Collision, components::Name, components::Pose,
-            components::Geometry, components::CollisionElement,
-            components::ParentEntity>(
-      [&](const Entity &_entity,
-          const components::Collision *,
-          const components::Name *_name,
-          const components::Pose *_pose,
+               components::Geometry, components::CollisionElement,
+               components::ParentEntity>(
+      [&](const Entity &_entity, const components::Collision *,
+          const components::Name *_name, const components::Pose *_pose,
           const components::Geometry *_geom,
           const components::CollisionElement *_collElement,
-          const components::ParentEntity *_parent) -> bool
-      {
+          const components::ParentEntity *_parent) -> bool {
         // Check to see if this collision's parent is a link that was
         // not created because the parent model is marked for recreation.
         if (this->linkAddedToModel.find(_parent->Data()) !=
-            this->linkAddedToModel.end())
-        {
+            this->linkAddedToModel.end()) {
           return true;
         }
 
-        if (this->entityCollisionMap.HasEntity(_entity))
-        {
-          if (_warnIfEntityExists)
-          {
+        if (this->entityCollisionMap.HasEntity(_entity)) {
+          if (_warnIfEntityExists) {
             gzwarn << "Collision entity [" << _entity
-                    << "] marked as new, but it's already on the map."
-                    << std::endl;
+                   << "] marked as new, but it's already on the map."
+                   << std::endl;
           }
           return true;
         }
 
         // Check if parent link exists
-        if (!this->entityLinkMap.HasEntity(_parent->Data()))
-        {
+        if (!this->entityLinkMap.HasEntity(_parent->Data())) {
           gzwarn << "Collision's parent entity [" << _parent->Data()
-                  << "] not found on link map." << std::endl;
+                 << "] not found on link map." << std::endl;
           return true;
         }
         auto linkPtrPhys = this->entityLinkMap.Get(_parent->Data());
 
-        if (const auto existingShape = linkPtrPhys->GetShape(_name->Data()))
-        {
+        if (const auto existingShape = linkPtrPhys->GetShape(_name->Data())) {
           // No need to create this collision shape because it was already
           // created when parsing the model.
           auto linkCollisionFeature =
               this->entityLinkMap.EntityCast<CollisionFeatureList>(
                   _parent->Data());
           this->entityCollisionMap.AddEntity(
-            _entity, linkCollisionFeature->GetShape(_name->Data()));
+              _entity, linkCollisionFeature->GetShape(_name->Data()));
           this->topLevelModelMap.insert(
-            std::make_pair(_entity, topLevelModel(_entity, _ecm)));
+              std::make_pair(_entity, topLevelModel(_entity, _ecm)));
           return true;
         }
 
@@ -1469,13 +1402,11 @@ void PhysicsPrivate::CreateCollisionEntities(const EntityComponentManager &_ecm,
         auto collideBitmask = collision.Surface()->Contact()->CollideBitmask();
 
         ShapePtrType collisionPtrPhys;
-        if (_geom->Data().Type() == sdf::GeometryType::MESH)
-        {
+        if (_geom->Data().Type() == sdf::GeometryType::MESH) {
           const sdf::Mesh *meshSdf = _geom->Data().MeshShape();
-          if (nullptr == meshSdf)
-          {
+          if (nullptr == meshSdf) {
             gzwarn << "Mesh geometry for collision [" << _name->Data()
-                    << "] missing mesh shape." << std::endl;
+                   << "] missing mesh shape." << std::endl;
             return true;
           }
 
@@ -1485,56 +1416,47 @@ void PhysicsPrivate::CreateCollisionEntities(const EntityComponentManager &_ecm,
 
           auto linkMeshFeature =
               this->entityLinkMap.EntityCast<MeshFeatureList>(_parent->Data());
-          if (!linkMeshFeature)
-          {
+          if (!linkMeshFeature) {
             static bool informed{false};
-            if (!informed)
-            {
+            if (!informed) {
               gzdbg << "Attempting to process mesh geometries, but the physics"
-                     << " engine doesn't support feature "
-                     << "[AttachMeshShapeFeature]. Meshes will be ignored."
-                     << std::endl;
+                    << " engine doesn't support feature "
+                    << "[AttachMeshShapeFeature]. Meshes will be ignored."
+                    << std::endl;
               informed = true;
             }
             return true;
           }
 
-          collisionPtrPhys = linkMeshFeature->AttachMeshShape(_name->Data(),
-              *mesh,
-              math::eigen3::convert(_pose->Data()),
+          collisionPtrPhys = linkMeshFeature->AttachMeshShape(
+              _name->Data(), *mesh, math::eigen3::convert(_pose->Data()),
               math::eigen3::convert(meshSdf->Scale()));
-        }
-        else if (_geom->Data().Type() == sdf::GeometryType::HEIGHTMAP)
-        {
+        } else if (_geom->Data().Type() == sdf::GeometryType::HEIGHTMAP) {
           auto linkHeightmapFeature =
               this->entityLinkMap.EntityCast<HeightmapFeatureList>(
                   _parent->Data());
-          if (!linkHeightmapFeature)
-          {
+          if (!linkHeightmapFeature) {
             static bool informed{false};
-            if (!informed)
-            {
+            if (!informed) {
               gzdbg << "Attempting to process heightmap geometries, but the "
-                     << "physics engine doesn't support feature "
-                     << "[AttachHeightmapShapeFeature]. Heightmaps will be "
-                     << "ignored." << std::endl;
+                    << "physics engine doesn't support feature "
+                    << "[AttachHeightmapShapeFeature]. Heightmaps will be "
+                    << "ignored." << std::endl;
               informed = true;
             }
             return true;
           }
 
           auto heightmapSdf = _geom->Data().HeightmapShape();
-          if (nullptr == heightmapSdf)
-          {
+          if (nullptr == heightmapSdf) {
             gzwarn << "Heightmap geometry for collision [" << _name->Data()
-                    << "] missing heightmap shape." << std::endl;
+                   << "] missing heightmap shape." << std::endl;
             return true;
           }
 
-          auto fullPath = common::findFile(asFullPath(heightmapSdf->Uri(),
-              heightmapSdf->FilePath()));
-          if (fullPath.empty())
-          {
+          auto fullPath = common::findFile(
+              asFullPath(heightmapSdf->Uri(), heightmapSdf->FilePath()));
+          if (fullPath.empty()) {
             gzerr << "Heightmap geometry missing URI" << std::endl;
             return true;
           }
@@ -1542,112 +1464,92 @@ void PhysicsPrivate::CreateCollisionEntities(const EntityComponentManager &_ecm,
           std::shared_ptr<common::HeightmapData> data;
           std::string lowerFullPath = common::lowercase(fullPath);
           // check if heightmap is an image
-          if (common::EndsWith(lowerFullPath, ".png")
-              || common::EndsWith(lowerFullPath, ".jpg")
-              || common::EndsWith(lowerFullPath, ".jpeg"))
-          {
+          if (common::EndsWith(lowerFullPath, ".png") ||
+              common::EndsWith(lowerFullPath, ".jpg") ||
+              common::EndsWith(lowerFullPath, ".jpeg")) {
             auto img = std::make_shared<common::ImageHeightmap>();
-            if (img->Load(fullPath) < 0)
-            {
-              gzerr << "Failed to load heightmap image data from ["
-                     << fullPath << "]" << std::endl;
+            if (img->Load(fullPath) < 0) {
+              gzerr << "Failed to load heightmap image data from [" << fullPath
+                    << "]" << std::endl;
               return true;
             }
             data = img;
           }
           // DEM
-          else
-          {
+          else {
             auto worldEntity = _ecm.EntityByComponents(components::World());
             auto sphericalCoordinatesComponent =
-              _ecm.Component<components::SphericalCoordinates>(
-                worldEntity);
+                _ecm.Component<components::SphericalCoordinates>(worldEntity);
 
             auto dem = std::make_shared<common::Dem>();
-            if (sphericalCoordinatesComponent)
-            {
+            if (sphericalCoordinatesComponent) {
               dem->SetSphericalCoordinates(
                   sphericalCoordinatesComponent->Data());
             }
-            if (dem->Load(fullPath) < 0)
-            {
-              gzerr << "Failed to load heightmap dem data from ["
-                     << fullPath << "]" << std::endl;
+            if (dem->Load(fullPath) < 0) {
+              gzerr << "Failed to load heightmap dem data from [" << fullPath
+                    << "]" << std::endl;
               return true;
             }
             data = dem;
           }
 
           collisionPtrPhys = linkHeightmapFeature->AttachHeightmapShape(
-              _name->Data(),
-              *data,
-              math::eigen3::convert(_pose->Data()),
+              _name->Data(), *data, math::eigen3::convert(_pose->Data()),
               math::eigen3::convert(heightmapSdf->Size()),
               heightmapSdf->Sampling());
-        }
-        else if (_geom->Data().Type() == sdf::GeometryType::POLYLINE)
-        {
+        } else if (_geom->Data().Type() == sdf::GeometryType::POLYLINE) {
           auto polylineSdf = _geom->Data().PolylineShape();
-          if (polylineSdf.empty())
-          {
+          if (polylineSdf.empty()) {
             gzwarn << "Polyline geometry for collision [" << _name->Data()
-                    << "] missing polylines." << std::endl;
+                   << "] missing polylines." << std::endl;
             return true;
           }
 
           std::vector<std::vector<math::Vector2d>> vertices;
-          for (const auto &polyline : _geom->Data().PolylineShape())
-          {
+          for (const auto &polyline : _geom->Data().PolylineShape()) {
             vertices.push_back(polyline.Points());
           }
 
           std::string name("POLYLINE_" + common::Uuid().String());
           auto meshManager = common::MeshManager::Instance();
-          meshManager->CreateExtrudedPolyline(name, vertices,
-              _geom->Data().PolylineShape()[0].Height());
+          meshManager->CreateExtrudedPolyline(
+              name, vertices, _geom->Data().PolylineShape()[0].Height());
 
           auto polyline = meshManager->MeshByName(name);
-          if (nullptr == polyline)
-          {
+          if (nullptr == polyline) {
             gzwarn << "Failed to create polyline for collision ["
-                    << _name->Data() << "]." << std::endl;
+                   << _name->Data() << "]." << std::endl;
             return true;
           }
 
           auto linkMeshFeature =
               this->entityLinkMap.EntityCast<MeshFeatureList>(_parent->Data());
-          if (!linkMeshFeature)
-          {
+          if (!linkMeshFeature) {
             static bool informed{false};
-            if (!informed)
-            {
+            if (!informed) {
               gzdbg << "Attempting to process polyline geometries, but the"
-                     << " physics engine doesn't support feature "
-                     << "[AttachMeshShapeFeature]. Polylines will be ignored."
-                     << std::endl;
+                    << " physics engine doesn't support feature "
+                    << "[AttachMeshShapeFeature]. Polylines will be ignored."
+                    << std::endl;
               informed = true;
             }
             return true;
           }
 
-          collisionPtrPhys = linkMeshFeature->AttachMeshShape(_name->Data(),
-              *polyline,
-              math::eigen3::convert(_pose->Data()));
-        }
-        else
-        {
+          collisionPtrPhys = linkMeshFeature->AttachMeshShape(
+              _name->Data(), *polyline, math::eigen3::convert(_pose->Data()));
+        } else {
           auto linkCollisionFeature =
               this->entityLinkMap.EntityCast<CollisionFeatureList>(
                   _parent->Data());
-          if (!linkCollisionFeature)
-          {
+          if (!linkCollisionFeature) {
             static bool informed{false};
-            if (!informed)
-            {
+            if (!informed) {
               gzdbg << "Attempting to process collisions, but the physics "
-                     << "engine doesn't support feature "
-                     << "[ConstructSdfCollision]. Collisions will be ignored."
-                     << std::endl;
+                    << "engine doesn't support feature "
+                    << "[ConstructSdfCollision]. Collisions will be ignored."
+                    << std::endl;
               informed = true;
             }
             return true;
@@ -1657,11 +1559,10 @@ void PhysicsPrivate::CreateCollisionEntities(const EntityComponentManager &_ecm,
               linkCollisionFeature->ConstructCollision(collision);
         }
 
-        if (nullptr == collisionPtrPhys)
-        {
+        if (nullptr == collisionPtrPhys) {
           gzdbg << "Failed to create collision [" << _name->Data()
-                 << "]. Does the physics engine support geometries of type ["
-                 << static_cast<int>(_geom->Data().Type()) << "]?" << std::endl;
+                << "]. Does the physics engine support geometries of type ["
+                << static_cast<int>(_geom->Data().Type()) << "]?" << std::endl;
           return true;
         }
 
@@ -1672,52 +1573,44 @@ void PhysicsPrivate::CreateCollisionEntities(const EntityComponentManager &_ecm,
         auto filterMaskFeature =
             this->entityCollisionMap.EntityCast<CollisionMaskFeatureList>(
                 _entity);
-        if (filterMaskFeature)
-        {
+        if (filterMaskFeature) {
           filterMaskFeature->SetCollisionFilterMask(collideBitmask);
-        }
-        else
-        {
+        } else {
           static bool informed{false};
-          if (!informed)
-          {
+          if (!informed) {
             gzdbg << "Attempting to set collision bitmasks, but the physics "
-                   << "engine doesn't support feature [CollisionFilterMask]. "
-                   << "Collision bitmasks will be ignored." << std::endl;
+                  << "engine doesn't support feature [CollisionFilterMask]. "
+                  << "Collision bitmasks will be ignored." << std::endl;
             informed = true;
           }
         }
 
-        this->topLevelModelMap.insert(std::make_pair(_entity,
-            topLevelModel(_entity, _ecm)));
+        this->topLevelModelMap.insert(
+            std::make_pair(_entity, topLevelModel(_entity, _ecm)));
         return true;
       });
 }
 
 //////////////////////////////////////////////////
 void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
-                                         bool _warnIfEntityExists)
-{
+                                         bool _warnIfEntityExists) {
   _ecm.EachNew<components::Joint, components::Name, components::JointType,
                components::Pose, components::ThreadPitch,
                components::ParentEntity, components::ParentLinkName,
                components::ChildLinkName>(
-      [&](const Entity &_entity,
-          const components::Joint * /* _joint */,
+      [&](const Entity &_entity, const components::Joint * /* _joint */,
           const components::Name *_name,
           const components::JointType *_jointType,
           const components::Pose *_pose,
           const components::ThreadPitch *_threadPitch,
           const components::ParentEntity *_parentModel,
           const components::ParentLinkName *_parentLinkName,
-          const components::ChildLinkName *_childLinkName) -> bool
-      {
+          const components::ChildLinkName *_childLinkName) -> bool {
         // If the parent model is scheduled for recreation, then do not
         // try to create a new joint. This situation can occur when a joint
         // is added to a model from the GUI model editor.
         if (_ecm.EntityHasComponentType(_parentModel->Data(),
-              components::Recreate::typeId))
-        {
+                                        components::Recreate::typeId)) {
           // Add this entity to the set of newly added joints to existing
           // models.
           this->jointAddedToModel.insert(_entity);
@@ -1725,33 +1618,29 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
         }
 
         // Check if joint already exists
-        if (this->entityJointMap.HasEntity(_entity))
-        {
-          if (_warnIfEntityExists)
-          {
+        if (this->entityJointMap.HasEntity(_entity)) {
+          if (_warnIfEntityExists) {
             gzwarn << "Joint entity [" << _entity
-                    << "] marked as new, but it's already on the map."
-                    << std::endl;
+                   << "] marked as new, but it's already on the map."
+                   << std::endl;
           }
           return true;
         }
 
         // Check if parent model exists
-        if (!this->entityModelMap.HasEntity(_parentModel->Data()))
-        {
+        if (!this->entityModelMap.HasEntity(_parentModel->Data())) {
           gzerr << "Joint's parent model entity [" << _parentModel->Data()
-                  << "] not found on model map." << std::endl;
+                << "] not found on model map." << std::endl;
           return true;
         }
 
-        auto basicModelPtrPhys = this->entityModelMap
-            .EntityCast<JointFeatureList>(_parentModel->Data());
-        if (!basicModelPtrPhys)
-        {
+        auto basicModelPtrPhys =
+            this->entityModelMap.EntityCast<JointFeatureList>(
+                _parentModel->Data());
+        if (!basicModelPtrPhys) {
           static bool informed{false};
-          if (!informed)
-          {
-            gzerr << "Attempting to create a new joint [" <<_name->Data()
+          if (!informed) {
+            gzerr << "Attempting to create a new joint [" << _name->Data()
                   << "] but the chosen physics engine does not support the "
                   << "minimal joint features, so no joints will be created."
                   << std::endl;
@@ -1763,13 +1652,12 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
         }
 
         if (const auto existingJoint =
-            basicModelPtrPhys->GetJoint(_name->Data()))
-        {
+                basicModelPtrPhys->GetJoint(_name->Data())) {
           // No need to create this joint because it was already created when
           // parsing the model.
           this->entityJointMap.AddEntity(_entity, existingJoint);
           this->topLevelModelMap.insert(
-            std::make_pair(_entity, topLevelModel(_entity, _ecm)));
+              std::make_pair(_entity, topLevelModel(_entity, _ecm)));
 
           // Check if mimic constraint should be applied to this joint's axes.
           using AxisIndex = std::size_t;
@@ -1777,49 +1665,38 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
           auto jointAxis = _ecm.Component<components::JointAxis>(_entity);
           auto jointAxis2 = _ecm.Component<components::JointAxis2>(_entity);
 
-          if (jointAxis)
-          {
+          if (jointAxis) {
             jointAxisByIndex[0] = jointAxis->Data();
           }
 
-          if (jointAxis2)
-          {
+          if (jointAxis2) {
             jointAxisByIndex[1] = jointAxis2->Data();
           }
 
-          for (const auto &[axisIndex, axis] : jointAxisByIndex)
-          {
-            if (auto mimic = axis.Mimic())
-            {
-              auto jointPtrMimic = this->entityJointMap
-                  .EntityCast<MimicConstraintJointFeatureList>(existingJoint);
-              if (jointPtrMimic)
-              {
+          for (const auto &[axisIndex, axis] : jointAxisByIndex) {
+            if (auto mimic = axis.Mimic()) {
+              auto jointPtrMimic =
+                  this->entityJointMap
+                      .EntityCast<MimicConstraintJointFeatureList>(
+                          existingJoint);
+              if (jointPtrMimic) {
                 const auto leaderJoint =
                     basicModelPtrPhys->GetJoint(mimic->Joint());
                 std::size_t leaderAxis = 0;
-                if (mimic->Axis() == "axis2")
-                {
+                if (mimic->Axis() == "axis2") {
                   leaderAxis = 1;
                 }
-                jointPtrMimic->SetMimicConstraint(axisIndex,
-                    leaderJoint,
-                    leaderAxis,
-                    mimic->Multiplier(),
-                    mimic->Offset(),
-                    mimic->Reference());
-              }
-              else
-              {
+                jointPtrMimic->SetMimicConstraint(
+                    axisIndex, leaderJoint, leaderAxis, mimic->Multiplier(),
+                    mimic->Offset(), mimic->Reference());
+              } else {
                 static bool informed{false};
-                if (!informed)
-                {
+                if (!informed) {
                   gzerr << "Attempting to create a mimic constraint for joint ["
                         << _name->Data()
                         << "] but the chosen physics engine does not support "
                         << "mimic constraints, so no constraint will be "
-                        << "created."
-                        << std::endl;
+                        << "created." << std::endl;
                   informed = true;
                 }
               }
@@ -1832,8 +1709,7 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
         auto modelPtrPhys =
             this->entityModelMap.EntityCast<ConstructSdfJointFeatureList>(
                 _parentModel->Data());
-        if (!modelPtrPhys)
-        {
+        if (!modelPtrPhys) {
           gzerr << "Attempting to create a new joint [" << _name->Data()
                 << "], but the physics engine doesn't support constructing "
                 << "joints at runtime." << std::endl;
@@ -1863,13 +1739,12 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
         // Use the parent link's parent model as the model of this joint
         auto jointPtrPhys = modelPtrPhys->ConstructJoint(joint);
 
-        if (jointPtrPhys.Valid())
-        {
+        if (jointPtrPhys.Valid()) {
           // Some joints may not be supported, so only add them to the map if
           // the physics entity is valid
           this->entityJointMap.AddEntity(_entity, jointPtrPhys);
-          this->topLevelModelMap.insert(std::make_pair(_entity,
-              topLevelModel(_entity, _ecm)));
+          this->topLevelModelMap.insert(
+              std::make_pair(_entity, topLevelModel(_entity, _ecm)));
         }
         return true;
       });
@@ -1877,22 +1752,18 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
   // Detachable joints
   _ecm.EachNew<components::DetachableJoint>(
       [&](const Entity &_entity,
-          const components::DetachableJoint *_jointInfo) -> bool
-      {
-        if (_jointInfo->Data().jointType != "fixed")
-        {
+          const components::DetachableJoint *_jointInfo) -> bool {
+        if (_jointInfo->Data().jointType != "fixed") {
           gzerr << "Detachable joint type [" << _jointInfo->Data().jointType
-                 << "] is currently not supported" << std::endl;
+                << "] is currently not supported" << std::endl;
           return true;
         }
         // Check if joint already exists
-        if (this->entityJointMap.HasEntity(_entity))
-        {
-          if (_warnIfEntityExists)
-          {
+        if (this->entityJointMap.HasEntity(_entity)) {
+          if (_warnIfEntityExists) {
             gzwarn << "Joint entity [" << _entity
-                    << "] marked as new, but it's already on the map."
-                    << std::endl;
+                   << "] marked as new, but it's already on the map."
+                   << std::endl;
           }
           return true;
         }
@@ -1900,8 +1771,7 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
         // Check if the link entities exist in the physics engine
         auto parentLinkPhys =
             this->entityLinkMap.Get(_jointInfo->Data().parentLink);
-        if (!parentLinkPhys)
-        {
+        if (!parentLinkPhys) {
           gzerr << "DetachableJoint's parent link entity ["
                 << _jointInfo->Data().parentLink << "] not found in link map."
                 << std::endl;
@@ -1912,8 +1782,7 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
 
         // Get child link
         auto childLinkPhys = this->entityLinkMap.Get(childLinkEntity);
-        if (!childLinkPhys)
-        {
+        if (!childLinkPhys) {
           gzerr << "Failed to find joint's child link [" << childLinkEntity
                 << "]." << std::endl;
           return true;
@@ -1922,15 +1791,13 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
         auto childLinkDetachableJointFeature =
             this->entityLinkMap.EntityCast<DetachableJointFeatureList>(
                 childLinkEntity);
-        if (!childLinkDetachableJointFeature)
-        {
+        if (!childLinkDetachableJointFeature) {
           static bool informed{false};
-          if (!informed)
-          {
+          if (!informed) {
             gzerr << "Attempting to create a detachable joint, but the physics"
-                   << " engine doesn't support feature "
-                   << "[AttachFixedJointFeature]. Detachable joints will be "
-                   << "ignored." << std::endl;
+                  << " engine doesn't support feature "
+                  << "[AttachFixedJointFeature]. Detachable joints will be "
+                  << "ignored." << std::endl;
             informed = true;
           }
 
@@ -1938,8 +1805,7 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
           return false;
         }
 
-        const auto poseParent =
-            parentLinkPhys->FrameDataRelativeToWorld().pose;
+        const auto poseParent = parentLinkPhys->FrameDataRelativeToWorld().pose;
         const auto poseChild =
             childLinkDetachableJointFeature->FrameDataRelativeToWorld().pose;
 
@@ -1947,19 +1813,15 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
         auto poseParentChild = poseParent.inverse() * poseChild;
         auto jointPtrPhys =
             childLinkDetachableJointFeature->AttachFixedJoint(parentLinkPhys);
-        if (jointPtrPhys.Valid())
-        {
+        if (jointPtrPhys.Valid()) {
           // We let the joint be at the origin of the child link.
           jointPtrPhys->SetTransformFromParent(poseParentChild);
 
-          gzdbg << "Creating detachable joint [" << _entity << "]"
-                 << std::endl;
+          gzdbg << "Creating detachable joint [" << _entity << "]" << std::endl;
           this->entityDetachableJointMap.AddEntity(_entity, jointPtrPhys);
-          this->topLevelModelMap.insert(std::make_pair(_entity,
-              topLevelModel(_entity, _ecm)));
-        }
-        else
-        {
+          this->topLevelModelMap.insert(
+              std::make_pair(_entity, topLevelModel(_entity, _ecm)));
+        } else {
           gzerr << "DetachableJoint could not be created." << std::endl;
         }
         return true;
@@ -1969,30 +1831,23 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
   // components in every update.
   _ecm.Each<components::EnableContactSurfaceCustomization,
             components::Collision, components::Name>(
-      [&](const Entity & _entity,
+      [&](const Entity &_entity,
           const components::EnableContactSurfaceCustomization *_enable,
-          const components::Collision */*_collision*/,
-          const components::Name *_name) -> bool
-      {
+          const components::Collision * /*_collision*/,
+          const components::Name *_name) -> bool {
         const auto world = worldEntity(_entity, _ecm);
-        if (_enable->Data())
-        {
-          if (this->customContactSurfaceEntities[world].empty())
-          {
+        if (_enable->Data()) {
+          if (this->customContactSurfaceEntities[world].empty()) {
             this->EnableContactSurfaceCustomization(world);
           }
           this->customContactSurfaceEntities[world].insert(_entity);
           gzmsg << "Enabling contact surface customization for collision ["
-                 << _name->Data() << "]" << std::endl;
-        }
-        else
-        {
-          if (this->customContactSurfaceEntities[world].erase(_entity) > 0)
-          {
+                << _name->Data() << "]" << std::endl;
+        } else {
+          if (this->customContactSurfaceEntities[world].erase(_entity) > 0) {
             gzmsg << "Disabling contact surface customization for collision ["
-                   << _name->Data() << "]" << std::endl;
-            if (this->customContactSurfaceEntities[world].empty())
-            {
+                  << _name->Data() << "]" << std::endl;
+            if (this->customContactSurfaceEntities[world].empty()) {
               this->DisableContactSurfaceCustomization(world);
             }
           }
@@ -2002,21 +1857,18 @@ void PhysicsPrivate::CreateJointEntities(const EntityComponentManager &_ecm,
 }
 
 //////////////////////////////////////////////////
-void PhysicsPrivate::CreateBatteryEntities(const EntityComponentManager &_ecm)
-{
+void PhysicsPrivate::CreateBatteryEntities(const EntityComponentManager &_ecm) {
   _ecm.EachNew<components::BatterySoC>(
-      [&](const Entity & _entity, const components::BatterySoC *)->bool
-      {
+      [&](const Entity &_entity, const components::BatterySoC *) -> bool {
         // Parent entity of battery is model entity
-        this->entityOffMap.insert(std::make_pair(
-          _ecm.ParentEntity(_entity), false));
+        this->entityOffMap.insert(
+            std::make_pair(_ecm.ParentEntity(_entity), false));
         return true;
       });
 }
 
 //////////////////////////////////////////////////
-void PhysicsPrivate::RemovePhysicsEntities(const EntityComponentManager &_ecm)
-{
+void PhysicsPrivate::RemovePhysicsEntities(const EntityComponentManager &_ecm) {
   // Assume the world will not be erased
   // Only removing models is supported by gz-physics right now so we only
   // remove links, joints and collisions if they are children of the removed
@@ -2024,88 +1876,73 @@ void PhysicsPrivate::RemovePhysicsEntities(const EntityComponentManager &_ecm)
   // We assume the links, joints and collisions will be removed from the
   // physics engine when the containing model gets removed so, here, we only
   // remove the entities from the gazebo entity->physics entity map.
-  _ecm.EachRemoved<components::Model>(
-      [&](const Entity &_entity, const components::Model *
-          /* _model */) -> bool
-      {
-        const auto world = worldEntity(_ecm);
-        // Remove model if found
-        if (auto modelPtrPhys = this->entityModelMap.Get(_entity))
-        {
-          // Remove child links, collisions and joints first
-          for (const auto &childLink :
-               _ecm.ChildrenByComponents(_entity, components::Link()))
-          {
-            for (const auto &childCollision :
-                 _ecm.ChildrenByComponents(childLink, components::Collision()))
-            {
-              this->entityCollisionMap.Remove(childCollision);
-              this->topLevelModelMap.erase(childCollision);
-              if (this->customContactSurfaceEntities[world].erase(
-                childCollision))
-              {
-                // if this was the last collision with contact customization,
-                // disable the whole feature in the physics engine
-                if (this->customContactSurfaceEntities[world].empty())
-                {
-                  this->DisableContactSurfaceCustomization(world);
-                }
-              }
+  _ecm.EachRemoved<components::Model>([&](const Entity &_entity,
+                                          const components::Model *
+                                          /* _model */) -> bool {
+    const auto world = worldEntity(_ecm);
+    // Remove model if found
+    if (auto modelPtrPhys = this->entityModelMap.Get(_entity)) {
+      // Remove child links, collisions and joints first
+      for (const auto &childLink :
+           _ecm.ChildrenByComponents(_entity, components::Link())) {
+        for (const auto &childCollision :
+             _ecm.ChildrenByComponents(childLink, components::Collision())) {
+          this->entityCollisionMap.Remove(childCollision);
+          this->topLevelModelMap.erase(childCollision);
+          if (this->customContactSurfaceEntities[world].erase(childCollision)) {
+            // if this was the last collision with contact customization,
+            // disable the whole feature in the physics engine
+            if (this->customContactSurfaceEntities[world].empty()) {
+              this->DisableContactSurfaceCustomization(world);
             }
-            this->entityLinkMap.Remove(childLink);
-            this->entityFreeGroupMap.Remove(childLink);
-            this->topLevelModelMap.erase(childLink);
-            this->staticEntities.erase(childLink);
-            this->linkWorldPoses.erase(childLink);
-            this->canonicalLinkModelTracker.RemoveLink(childLink);
           }
-
-          for (const auto &childJoint :
-               _ecm.ChildrenByComponents(_entity, components::Joint()))
-          {
-            // Check if it's a detachable joint first
-            if (this->entityDetachableJointMap.HasEntity(childJoint))
-            {
-              this->entityDetachableJointMap.Remove(childJoint);
-            }
-            else
-            {
-              this->entityJointMap.Remove(childJoint);
-            }
-            this->topLevelModelMap.erase(childJoint);
-          }
-
-          this->entityFreeGroupMap.Remove(_entity);
-          // Remove the model from the physics engine
-          modelPtrPhys->Remove();
-          this->entityModelMap.Remove(_entity);
-          this->topLevelModelMap.erase(_entity);
-          this->staticEntities.erase(_entity);
-          this->modelWorldPoses.erase(_entity);
         }
-        return true;
-      });
+        this->entityLinkMap.Remove(childLink);
+        this->entityFreeGroupMap.Remove(childLink);
+        this->topLevelModelMap.erase(childLink);
+        this->staticEntities.erase(childLink);
+        this->linkWorldPoses.erase(childLink);
+        this->canonicalLinkModelTracker.RemoveLink(childLink);
+      }
+
+      for (const auto &childJoint :
+           _ecm.ChildrenByComponents(_entity, components::Joint())) {
+        // Check if it's a detachable joint first
+        if (this->entityDetachableJointMap.HasEntity(childJoint)) {
+          this->entityDetachableJointMap.Remove(childJoint);
+        } else {
+          this->entityJointMap.Remove(childJoint);
+        }
+        this->topLevelModelMap.erase(childJoint);
+      }
+
+      this->entityFreeGroupMap.Remove(_entity);
+      // Remove the model from the physics engine
+      modelPtrPhys->Remove();
+      this->entityModelMap.Remove(_entity);
+      this->topLevelModelMap.erase(_entity);
+      this->staticEntities.erase(_entity);
+      this->modelWorldPoses.erase(_entity);
+    }
+    return true;
+  });
 
   _ecm.EachRemoved<components::DetachableJoint>(
-      [&](const Entity &_entity, const components::DetachableJoint *) -> bool
-      {
-        if (!this->entityDetachableJointMap.HasEntity(_entity))
-        {
-          gzwarn << "Failed to find detachable joint [" << _entity
-                  << "]." << std::endl;
+      [&](const Entity &_entity, const components::DetachableJoint *) -> bool {
+        if (!this->entityDetachableJointMap.HasEntity(_entity)) {
+          gzwarn << "Failed to find detachable joint [" << _entity << "]."
+                 << std::endl;
           return true;
         }
 
         auto jointEntity = this->entityDetachableJointMap.Get(_entity);
-        if (!jointEntity.Valid())
-        {
+        if (!jointEntity.Valid()) {
           static bool informed{false};
-          if (!informed)
-          {
+          if (!informed) {
             gzdbg << "Attempting to detach a joint, but the physics "
-                   << "engine doesn't support feature "
-                   << "[DetachJointFeature]. Joint won't be detached."
-                   << std::endl;
+                  << "engine doesn't support feature "
+                  << "[DetachJointFeature]. Joint won't be detached."
+                  << std::endl;
             informed = true;
           }
 
@@ -2120,38 +1957,56 @@ void PhysicsPrivate::RemovePhysicsEntities(const EntityComponentManager &_ecm)
 }
 
 //////////////////////////////////////////////////
-void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
-{
+void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm) {
   GZ_PROFILE("PhysicsPrivate::UpdatePhysics");
   // Gravity state
   _ecm.Each<components::Gravity>(
-      [&](const Entity & _entity, const components::Gravity *_gravity)
-      {
+      [&](const Entity &_entity, const components::Gravity *_gravity) {
         auto gravityFeature =
-          this->entityWorldMap.EntityCast<GravityFeatureList>(_entity);
-        if (!gravityFeature)
-        {
-            static bool informed{false};
-            if (!informed)
-            {
-              gzdbg << "Attempting to set physics options, but the "
-                     << "physics engine doesn't support feature "
-                     << "[GravityFeature]. Options will be ignored."
-                     << std::endl;
-              informed = true;
-            }
-            return false;
+            this->entityWorldMap.EntityCast<GravityFeatureList>(_entity);
+        if (!gravityFeature) {
+          static bool informed{false};
+          if (!informed) {
+            gzdbg << "Attempting to set physics options, but the "
+                  << "physics engine doesn't support feature "
+                  << "[GravityFeature]. Options will be ignored." << std::endl;
+            informed = true;
+          }
+          return false;
         }
         auto new_grav = _gravity->Data();
         gravityFeature->SetGravity({new_grav.X(), new_grav.Y(), new_grav.Z()});
         return true;
-  });
+      });
 
+  // Update link inertial properties
+  _ecm.Each<components::Link, components::Inertial>(
+      [&](const Entity &_entity, const components::Link *,
+          const components::Inertial *_inertial) {
+        auto inertialFeature =
+            this->entityLinkMap.EntityCast<SetLinkInertialFeatureList>(_entity);
+        if (!inertialFeature) {
+          static bool informed{false};
+          if (!informed) {
+            gzdbg << "Attempting to set link inertial, but the "
+                  << "physics engine doesn't support feature "
+                  << "[SetLinkInertial]. Inertial changes will be ignored."
+                  << std::endl;
+            informed = true;
+          }
+          return true;
+        }
+
+        if (_ecm.ComponentState(_entity, components::Inertial::typeId) ==
+            ComponentState::OneTimeChange) {
+          inertialFeature->SetInertial(_inertial->Data());
+        }
+        return true;
+      });
 
   // Battery state
   _ecm.Each<components::BatterySoC>(
-      [&](const Entity & _entity, const components::BatterySoC *_bat)
-      {
+      [&](const Entity &_entity, const components::BatterySoC *_bat) {
         if (_bat->Data() <= 0)
           entityOffMap[_ecm.ParentEntity(_entity)] = true;
         else
@@ -2160,289 +2015,241 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
       });
 
   // Handle joint state
-  _ecm.Each<components::Joint, components::Name>(
-      [&](const Entity &_entity, const components::Joint *,
-          const components::Name *_name)
-      {
-        auto jointPhys = this->entityJointMap.Get(_entity);
-        if (nullptr == jointPhys)
-          return true;
+  _ecm.Each<components::Joint, components::Name>([&](const Entity &_entity,
+                                                     const components::Joint *,
+                                                     const components::Name
+                                                         *_name) {
+    auto jointPhys = this->entityJointMap.Get(_entity);
+    if (nullptr == jointPhys)
+      return true;
 
-        auto jointVelFeature =
-          this->entityJointMap.EntityCast<JointVelocityCommandFeatureList>(
-              _entity);
-
-        auto jointPosLimitsFeature =
-          this->entityJointMap.EntityCast<JointPositionLimitsCommandFeatureList>
-              (_entity);
-
-        auto jointVelLimitsFeature =
-          this->entityJointMap.EntityCast<JointVelocityLimitsCommandFeatureList>
-              (_entity);
-
-        auto jointEffLimitsFeature =
-          this->entityJointMap.EntityCast<JointEffortLimitsCommandFeatureList>(
-              _entity);
-
-        auto haltMotionComp = _ecm.Component<components::HaltMotion>(
-            _ecm.ParentEntity(_entity));
-        bool haltMotion = false;
-        if (haltMotionComp)
-        {
-          haltMotion = haltMotionComp->Data();
-        }
-
-        // Model is out of battery or halt motion has been triggered.
-        if (this->entityOffMap[_ecm.ParentEntity(_entity)] || haltMotion)
-        {
-          std::size_t nDofs = jointPhys->GetDegreesOfFreedom();
-          for (std::size_t i = 0; i < nDofs; ++i)
-          {
-            jointPhys->SetForce(i, 0);
-
-            // Halt motion requires the vehicle to come to a full stop,
-            // while running out of battery can leave existing joint velocity
-            // in place.
-            if (haltMotion && jointVelFeature)
-              jointVelFeature->SetVelocityCommand(i, 0);
-          }
-          return true;
-        }
-
-        auto posLimits = _ecm.Component<components::JointPositionLimitsCmd>(
-            _entity);
-        if (posLimits && !posLimits->Data().empty())
-        {
-          const auto& limits = posLimits->Data();
-
-          if (limits.size() != jointPhys->GetDegreesOfFreedom())
-          {
-            gzwarn << "There is a mismatch in the degrees of freedom "
-            << "between Joint [" << _name->Data() << "(Entity="
-            << _entity << ")] and its JointPositionLimitsCmd "
-            << "component. The joint has "
-            << jointPhys->GetDegreesOfFreedom()
-            << " while the component has "
-            << limits.size() << ".\n";
-          }
-
-          if (jointPosLimitsFeature)
-          {
-            std::size_t nDofs = std::min(
-              limits.size(),
-              jointPhys->GetDegreesOfFreedom());
-
-            for (std::size_t i = 0; i < nDofs; ++i)
-            {
-              jointPosLimitsFeature->SetMinPosition(i, limits[i].X());
-              jointPosLimitsFeature->SetMaxPosition(i, limits[i].Y());
-            }
-          }
-        }
-
-        auto velLimits = _ecm.Component<components::JointVelocityLimitsCmd>(
-            _entity);
-        if (velLimits && !velLimits->Data().empty())
-        {
-          const auto& limits = velLimits->Data();
-
-          if (limits.size() != jointPhys->GetDegreesOfFreedom())
-          {
-            gzwarn << "There is a mismatch in the degrees of freedom "
-            << "between Joint [" << _name->Data() << "(Entity="
-            << _entity << ")] and its JointVelocityLimitsCmd "
-            << "component. The joint has "
-            << jointPhys->GetDegreesOfFreedom()
-            << " while the component has "
-            << limits.size() << ".\n";
-          }
-
-          if (jointVelLimitsFeature)
-          {
-            std::size_t nDofs = std::min(
-              limits.size(),
-              jointPhys->GetDegreesOfFreedom());
-
-            for (std::size_t i = 0; i < nDofs; ++i)
-            {
-              jointVelLimitsFeature->SetMinVelocity(i, limits[i].X());
-              jointVelLimitsFeature->SetMaxVelocity(i, limits[i].Y());
-            }
-          }
-        }
-
-        auto effLimits = _ecm.Component<components::JointEffortLimitsCmd>(
-            _entity);
-        if (effLimits && !effLimits->Data().empty())
-        {
-          const auto& limits = effLimits->Data();
-
-          if (limits.size() != jointPhys->GetDegreesOfFreedom())
-          {
-            gzwarn << "There is a mismatch in the degrees of freedom "
-            << "between Joint [" << _name->Data() << "(Entity="
-            << _entity << ")] and its JointEffortLimitsCmd "
-            << "component. The joint has "
-            << jointPhys->GetDegreesOfFreedom()
-            << " while the component has "
-            << limits.size() << ".\n";
-          }
-
-          if (jointEffLimitsFeature)
-          {
-            std::size_t nDofs = std::min(
-              limits.size(),
-              jointPhys->GetDegreesOfFreedom());
-
-            for (std::size_t i = 0; i < nDofs; ++i)
-            {
-              jointEffLimitsFeature->SetMinEffort(i, limits[i].X());
-              jointEffLimitsFeature->SetMaxEffort(i, limits[i].Y());
-            }
-          }
-        }
-
-        auto posReset = _ecm.Component<components::JointPositionReset>(
-            _entity);
-        auto velReset = _ecm.Component<components::JointVelocityReset>(
+    auto jointVelFeature =
+        this->entityJointMap.EntityCast<JointVelocityCommandFeatureList>(
             _entity);
 
-        // Reset the velocity
-        if (velReset)
-        {
-          auto& jointVelocity = velReset->Data();
+    auto jointPosLimitsFeature =
+        this->entityJointMap.EntityCast<JointPositionLimitsCommandFeatureList>(
+            _entity);
 
-          if (jointVelocity.size() != jointPhys->GetDegreesOfFreedom())
-          {
-            gzwarn << "There is a mismatch in the degrees of freedom "
-                    << "between Joint [" << _name->Data() << "(Entity="
-                    << _entity << ")] and its JointVelocityReset "
-                    << "component. The joint has "
-                    << jointPhys->GetDegreesOfFreedom()
-                    << " while the component has "
-                    << jointVelocity.size() << ".\n";
-            }
+    auto jointVelLimitsFeature =
+        this->entityJointMap.EntityCast<JointVelocityLimitsCommandFeatureList>(
+            _entity);
 
-            std::size_t nDofs = std::min(
-                jointVelocity.size(), jointPhys->GetDegreesOfFreedom());
+    auto jointEffLimitsFeature =
+        this->entityJointMap.EntityCast<JointEffortLimitsCommandFeatureList>(
+            _entity);
 
-            for (std::size_t i = 0; i < nDofs; ++i)
-            {
-              jointPhys->SetVelocity(i, jointVelocity[i]);
-            }
+    auto haltMotionComp =
+        _ecm.Component<components::HaltMotion>(_ecm.ParentEntity(_entity));
+    bool haltMotion = false;
+    if (haltMotionComp) {
+      haltMotion = haltMotionComp->Data();
+    }
+
+    // Model is out of battery or halt motion has been triggered.
+    if (this->entityOffMap[_ecm.ParentEntity(_entity)] || haltMotion) {
+      std::size_t nDofs = jointPhys->GetDegreesOfFreedom();
+      for (std::size_t i = 0; i < nDofs; ++i) {
+        jointPhys->SetForce(i, 0);
+
+        // Halt motion requires the vehicle to come to a full stop,
+        // while running out of battery can leave existing joint velocity
+        // in place.
+        if (haltMotion && jointVelFeature)
+          jointVelFeature->SetVelocityCommand(i, 0);
+      }
+      return true;
+    }
+
+    auto posLimits =
+        _ecm.Component<components::JointPositionLimitsCmd>(_entity);
+    if (posLimits && !posLimits->Data().empty()) {
+      const auto &limits = posLimits->Data();
+
+      if (limits.size() != jointPhys->GetDegreesOfFreedom()) {
+        gzwarn << "There is a mismatch in the degrees of freedom "
+               << "between Joint [" << _name->Data() << "(Entity=" << _entity
+               << ")] and its JointPositionLimitsCmd "
+               << "component. The joint has "
+               << jointPhys->GetDegreesOfFreedom()
+               << " while the component has " << limits.size() << ".\n";
+      }
+
+      if (jointPosLimitsFeature) {
+        std::size_t nDofs =
+            std::min(limits.size(), jointPhys->GetDegreesOfFreedom());
+
+        for (std::size_t i = 0; i < nDofs; ++i) {
+          jointPosLimitsFeature->SetMinPosition(i, limits[i].X());
+          jointPosLimitsFeature->SetMaxPosition(i, limits[i].Y());
         }
+      }
+    }
 
-        // Reset the position
-        if (posReset)
-        {
-          auto &jointPosition = posReset->Data();
+    auto velLimits =
+        _ecm.Component<components::JointVelocityLimitsCmd>(_entity);
+    if (velLimits && !velLimits->Data().empty()) {
+      const auto &limits = velLimits->Data();
 
-          if (jointPosition.size() != jointPhys->GetDegreesOfFreedom())
-          {
-            gzwarn << "There is a mismatch in the degrees of freedom "
-                    << "between Joint [" << _name->Data() << "(Entity="
-                    << _entity << ")] and its JointPositionyReset "
-                    << "component. The joint has "
-                    << jointPhys->GetDegreesOfFreedom()
-                    << " while the component has "
-                    << jointPosition.size() << ".\n";
-            }
-            std::size_t nDofs = std::min(
-                jointPosition.size(), jointPhys->GetDegreesOfFreedom());
-            for (std::size_t i = 0; i < nDofs; ++i)
-            {
-              jointPhys->SetPosition(i, jointPosition[i]);
-            }
+      if (limits.size() != jointPhys->GetDegreesOfFreedom()) {
+        gzwarn << "There is a mismatch in the degrees of freedom "
+               << "between Joint [" << _name->Data() << "(Entity=" << _entity
+               << ")] and its JointVelocityLimitsCmd "
+               << "component. The joint has "
+               << jointPhys->GetDegreesOfFreedom()
+               << " while the component has " << limits.size() << ".\n";
+      }
+
+      if (jointVelLimitsFeature) {
+        std::size_t nDofs =
+            std::min(limits.size(), jointPhys->GetDegreesOfFreedom());
+
+        for (std::size_t i = 0; i < nDofs; ++i) {
+          jointVelLimitsFeature->SetMinVelocity(i, limits[i].X());
+          jointVelLimitsFeature->SetMaxVelocity(i, limits[i].Y());
         }
+      }
+    }
 
-        auto force = _ecm.Component<components::JointForceCmd>(_entity);
-        auto velCmd = _ecm.Component<components::JointVelocityCmd>(_entity);
+    auto effLimits = _ecm.Component<components::JointEffortLimitsCmd>(_entity);
+    if (effLimits && !effLimits->Data().empty()) {
+      const auto &limits = effLimits->Data();
 
-        if (force)
-        {
-          if (force->Data().size() != jointPhys->GetDegreesOfFreedom())
-          {
-            gzwarn << "There is a mismatch in the degrees of freedom between "
-                    << "Joint [" << _name->Data() << "(Entity=" << _entity
-                    << ")] and its JointForceCmd component. The joint has "
-                    << jointPhys->GetDegreesOfFreedom() << " while the "
-                    << " component has " << force->Data().size() << ".\n";
-          }
-          std::size_t nDofs = std::min(force->Data().size(),
-                                       jointPhys->GetDegreesOfFreedom());
-          for (std::size_t i = 0; i < nDofs; ++i)
-          {
-            jointPhys->SetForce(i, force->Data()[i]);
-          }
+      if (limits.size() != jointPhys->GetDegreesOfFreedom()) {
+        gzwarn << "There is a mismatch in the degrees of freedom "
+               << "between Joint [" << _name->Data() << "(Entity=" << _entity
+               << ")] and its JointEffortLimitsCmd "
+               << "component. The joint has "
+               << jointPhys->GetDegreesOfFreedom()
+               << " while the component has " << limits.size() << ".\n";
+      }
+
+      if (jointEffLimitsFeature) {
+        std::size_t nDofs =
+            std::min(limits.size(), jointPhys->GetDegreesOfFreedom());
+
+        for (std::size_t i = 0; i < nDofs; ++i) {
+          jointEffLimitsFeature->SetMinEffort(i, limits[i].X());
+          jointEffLimitsFeature->SetMaxEffort(i, limits[i].Y());
         }
-        // Only set joint velocity if joint force is not set.
-        // If both the cmd and reset components are found, cmd is ignored.
-        else if (velCmd)
-        {
-          auto velocityCmd = velCmd->Data();
+      }
+    }
 
-          if (velReset)
-          {
-            gzwarn << "Found both JointVelocityReset and "
-                    << "JointVelocityCmd components for Joint ["
-                    << _name->Data() << "(Entity=" << _entity
-                    << "]). Ignoring JointVelocityCmd component."
-                    << std::endl;
-            return true;
-          }
+    auto posReset = _ecm.Component<components::JointPositionReset>(_entity);
+    auto velReset = _ecm.Component<components::JointVelocityReset>(_entity);
 
-          if (velocityCmd.size() != jointPhys->GetDegreesOfFreedom())
-          {
-            gzwarn << "There is a mismatch in the degrees of freedom"
-                    << " between Joint [" << _name->Data()
-                    << "(Entity=" << _entity<< ")] and its "
-                    << "JointVelocityCmd component. The joint has "
-                    << jointPhys->GetDegreesOfFreedom()
-                    << " while the component has "
-                    << velocityCmd.size() << ".\n";
-          }
+    // Reset the velocity
+    if (velReset) {
+      auto &jointVelocity = velReset->Data();
 
-          if (!jointVelFeature)
-          {
-            return true;
-          }
+      if (jointVelocity.size() != jointPhys->GetDegreesOfFreedom()) {
+        gzwarn << "There is a mismatch in the degrees of freedom "
+               << "between Joint [" << _name->Data() << "(Entity=" << _entity
+               << ")] and its JointVelocityReset "
+               << "component. The joint has "
+               << jointPhys->GetDegreesOfFreedom()
+               << " while the component has " << jointVelocity.size() << ".\n";
+      }
 
-          std::size_t nDofs = std::min(
-            velocityCmd.size(),
-            jointPhys->GetDegreesOfFreedom());
+      std::size_t nDofs =
+          std::min(jointVelocity.size(), jointPhys->GetDegreesOfFreedom());
 
-          for (std::size_t i = 0; i < nDofs; ++i)
-          {
-            jointVelFeature->SetVelocityCommand(i, velocityCmd[i]);
-          }
-        }
+      for (std::size_t i = 0; i < nDofs; ++i) {
+        jointPhys->SetVelocity(i, jointVelocity[i]);
+      }
+    }
 
+    // Reset the position
+    if (posReset) {
+      auto &jointPosition = posReset->Data();
+
+      if (jointPosition.size() != jointPhys->GetDegreesOfFreedom()) {
+        gzwarn << "There is a mismatch in the degrees of freedom "
+               << "between Joint [" << _name->Data() << "(Entity=" << _entity
+               << ")] and its JointPositionyReset "
+               << "component. The joint has "
+               << jointPhys->GetDegreesOfFreedom()
+               << " while the component has " << jointPosition.size() << ".\n";
+      }
+      std::size_t nDofs =
+          std::min(jointPosition.size(), jointPhys->GetDegreesOfFreedom());
+      for (std::size_t i = 0; i < nDofs; ++i) {
+        jointPhys->SetPosition(i, jointPosition[i]);
+      }
+    }
+
+    auto force = _ecm.Component<components::JointForceCmd>(_entity);
+    auto velCmd = _ecm.Component<components::JointVelocityCmd>(_entity);
+
+    if (force) {
+      if (force->Data().size() != jointPhys->GetDegreesOfFreedom()) {
+        gzwarn << "There is a mismatch in the degrees of freedom between "
+               << "Joint [" << _name->Data() << "(Entity=" << _entity
+               << ")] and its JointForceCmd component. The joint has "
+               << jointPhys->GetDegreesOfFreedom() << " while the "
+               << " component has " << force->Data().size() << ".\n";
+      }
+      std::size_t nDofs =
+          std::min(force->Data().size(), jointPhys->GetDegreesOfFreedom());
+      for (std::size_t i = 0; i < nDofs; ++i) {
+        jointPhys->SetForce(i, force->Data()[i]);
+      }
+    }
+    // Only set joint velocity if joint force is not set.
+    // If both the cmd and reset components are found, cmd is ignored.
+    else if (velCmd) {
+      auto velocityCmd = velCmd->Data();
+
+      if (velReset) {
+        gzwarn << "Found both JointVelocityReset and "
+               << "JointVelocityCmd components for Joint [" << _name->Data()
+               << "(Entity=" << _entity
+               << "]). Ignoring JointVelocityCmd component." << std::endl;
         return true;
-      });
+      }
+
+      if (velocityCmd.size() != jointPhys->GetDegreesOfFreedom()) {
+        gzwarn << "There is a mismatch in the degrees of freedom"
+               << " between Joint [" << _name->Data() << "(Entity=" << _entity
+               << ")] and its "
+               << "JointVelocityCmd component. The joint has "
+               << jointPhys->GetDegreesOfFreedom()
+               << " while the component has " << velocityCmd.size() << ".\n";
+      }
+
+      if (!jointVelFeature) {
+        return true;
+      }
+
+      std::size_t nDofs =
+          std::min(velocityCmd.size(), jointPhys->GetDegreesOfFreedom());
+
+      for (std::size_t i = 0; i < nDofs; ++i) {
+        jointVelFeature->SetVelocityCommand(i, velocityCmd[i]);
+      }
+    }
+
+    return true;
+  });
 
   // Link wrenches
   _ecm.Each<components::ExternalWorldWrenchCmd>(
       [&](const Entity &_entity,
-          const components::ExternalWorldWrenchCmd *_wrenchComp)
-      {
-        if (!this->entityLinkMap.HasEntity(_entity))
-        {
-          gzwarn << "Failed to find link [" << _entity
-                  << "]." << std::endl;
+          const components::ExternalWorldWrenchCmd *_wrenchComp) {
+        if (!this->entityLinkMap.HasEntity(_entity)) {
+          gzwarn << "Failed to find link [" << _entity << "]." << std::endl;
           return true;
         }
 
         auto linkForceFeature =
             this->entityLinkMap.EntityCast<LinkForceFeatureList>(_entity);
-        if (!linkForceFeature)
-        {
+        if (!linkForceFeature) {
           static bool informed{false};
-          if (!informed)
-          {
+          if (!informed) {
             gzdbg << "Attempting to apply a wrench, but the physics "
-                   << "engine doesn't support feature "
-                   << "[AddLinkExternalForceTorque]. Wrench will be ignored."
-                   << std::endl;
+                  << "engine doesn't support feature "
+                  << "[AddLinkExternalForceTorque]. Wrench will be ignored."
+                  << std::endl;
             informed = true;
           }
 
@@ -2464,8 +2271,7 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
 
   _ecm.Each<components::Model, components::WorldPoseCmd>(
       [&](const Entity &_entity, const components::Model *,
-          const components::WorldPoseCmd *_poseCmd)
-      {
+          const components::WorldPoseCmd *_poseCmd) {
         this->worldPoseCmdsToRemove.insert(_entity);
 
         auto modelPtrPhys = this->entityModelMap.Get(_entity);
@@ -2473,16 +2279,13 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
           return true;
 
         // world pose cmd currently not supported for nested models
-        if (_entity != this->topLevelModelMap[_entity])
-        {
-          gzerr << "Unable to set world pose for nested models."
-                 << std::endl;
+        if (_entity != this->topLevelModelMap[_entity]) {
+          gzerr << "Unable to set world pose for nested models." << std::endl;
           return true;
         }
         math::Pose3d worldPoseCmd = _poseCmd->Data();
         if (!worldPoseCmd.Pos().IsFinite() || !worldPoseCmd.Rot().IsFinite() ||
-            worldPoseCmd.Rot() == math::Quaterniond::Zero)
-        {
+            worldPoseCmd.Rot() == math::Quaterniond::Zero) {
           gzerr << "Unable to set world pose. Invalid pose value: "
                 << worldPoseCmd << std::endl;
           return true;
@@ -2495,30 +2298,24 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
           return true;
 
         // Get root link offset
-        const auto linkEntity =
-            this->entityLinkMap.Get(freeGroup->RootLink());
+        const auto linkEntity = this->entityLinkMap.Get(freeGroup->RootLink());
         if (linkEntity == kNullEntity)
           return true;
 
         // set world pose of root link in freegroup
         // root link might be in a nested model so use RelativePose to get
         // its pose relative to this model
-        math::Pose3d linkPose =
-            this->RelativePose(_entity, linkEntity, _ecm);
+        math::Pose3d linkPose = this->RelativePose(_entity, linkEntity, _ecm);
 
-        freeGroup->SetWorldPose(math::eigen3::convert(worldPoseCmd *
-                                linkPose));
+        freeGroup->SetWorldPose(math::eigen3::convert(worldPoseCmd * linkPose));
 
         // Process pose commands for static models here, as one-time changes
-        if (this->staticEntities.find(_entity) != this->staticEntities.end())
-        {
+        if (this->staticEntities.find(_entity) != this->staticEntities.end()) {
           auto worldPoseComp = _ecm.Component<components::Pose>(_entity);
-          if (worldPoseComp)
-          {
-            auto state = worldPoseComp->SetData(worldPoseCmd,
-                this->pose3Eql) ?
-                ComponentState::OneTimeChange :
-                ComponentState::NoChange;
+          if (worldPoseComp) {
+            auto state = worldPoseComp->SetData(worldPoseCmd, this->pose3Eql)
+                             ? ComponentState::OneTimeChange
+                             : ComponentState::NoChange;
             _ecm.SetChanged(_entity, components::Pose::typeId, state);
           }
         }
@@ -2528,18 +2325,15 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
 
   // Remove world commands from previous iteration. We let them rotate one
   // iteration so other systems have a chance to react to them too.
-  for (const Entity &entity : olderWorldPoseCmdsToRemove)
-  {
+  for (const Entity &entity : olderWorldPoseCmdsToRemove) {
     _ecm.RemoveComponent<components::WorldPoseCmd>(entity);
   }
 
   // Slip compliance on Collisions
   _ecm.Each<components::SlipComplianceCmd>(
       [&](const Entity &_entity,
-          const components::SlipComplianceCmd *_slipCmdComp)
-      {
-        if (!this->entityCollisionMap.HasEntity(_entity))
-        {
+          const components::SlipComplianceCmd *_slipCmdComp) {
+        if (!this->entityCollisionMap.HasEntity(_entity)) {
           gzwarn << "Failed to find shape [" << _entity << "]." << std::endl;
           return true;
         }
@@ -2548,18 +2342,16 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
             this->entityCollisionMap
                 .EntityCast<FrictionPyramidSlipComplianceFeatureList>(_entity);
 
-        if (!slipComplianceShape)
-        {
+        if (!slipComplianceShape) {
           gzwarn << "Can't process Wheel Slip component, physics engine "
-                  << "missing SetShapeFrictionPyramidSlipCompliance"
-                  << std::endl;
+                 << "missing SetShapeFrictionPyramidSlipCompliance"
+                 << std::endl;
 
           // Break Each call since no SlipCompliances can be processed
           return false;
         }
 
-        if (_slipCmdComp->Data().size() == 2)
-        {
+        if (_slipCmdComp->Data().size() == 2) {
           slipComplianceShape->SetPrimarySlipCompliance(
               _slipCmdComp->Data()[0]);
           slipComplianceShape->SetSecondarySlipCompliance(
@@ -2572,17 +2364,15 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
   // Update model angular velocity
   _ecm.Each<components::Model, components::AngularVelocityCmd>(
       [&](const Entity &_entity, const components::Model *,
-          const components::AngularVelocityCmd *_angularVelocityCmd)
-      {
+          const components::AngularVelocityCmd *_angularVelocityCmd) {
         auto modelPtrPhys = this->entityModelMap.Get(_entity);
         if (nullptr == modelPtrPhys)
           return true;
 
         // angular vel cmd currently not supported for nested models
-        if (_entity != this->topLevelModelMap[_entity])
-        {
+        if (_entity != this->topLevelModelMap[_entity]) {
           gzerr << "Unable to set angular velocity for nested models."
-                 << std::endl;
+                << std::endl;
           return true;
         }
 
@@ -2593,21 +2383,18 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
 
         const components::Pose *poseComp =
             _ecm.Component<components::Pose>(_entity);
-        math::Vector3d worldAngularVel = poseComp->Data().Rot() *
-            _angularVelocityCmd->Data();
+        math::Vector3d worldAngularVel =
+            poseComp->Data().Rot() * _angularVelocityCmd->Data();
 
         auto worldAngularVelFeature =
             this->entityFreeGroupMap
                 .EntityCast<WorldVelocityCommandFeatureList>(_entity);
-        if (!worldAngularVelFeature)
-        {
+        if (!worldAngularVelFeature) {
           static bool informed{false};
-          if (!informed)
-          {
+          if (!informed) {
             gzdbg << "Attempting to set model angular velocity, but the "
-                   << "physics engine doesn't support velocity commands. "
-                   << "Velocity won't be set."
-                   << std::endl;
+                  << "physics engine doesn't support velocity commands. "
+                  << "Velocity won't be set." << std::endl;
             informed = true;
           }
           return true;
@@ -2621,17 +2408,15 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
   // Update model linear velocity
   _ecm.Each<components::Model, components::LinearVelocityCmd>(
       [&](const Entity &_entity, const components::Model *,
-          const components::LinearVelocityCmd *_linearVelocityCmd)
-      {
+          const components::LinearVelocityCmd *_linearVelocityCmd) {
         auto modelPtrPhys = this->entityModelMap.Get(_entity);
         if (nullptr == modelPtrPhys)
           return true;
 
         // linear vel cmd currently not supported for nested models
-        if (_entity != this->topLevelModelMap[_entity])
-        {
+        if (_entity != this->topLevelModelMap[_entity]) {
           gzerr << "Unable to set linear velocity for nested models."
-                 << std::endl;
+                << std::endl;
           return true;
         }
 
@@ -2643,21 +2428,18 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
 
         const components::Pose *poseComp =
             _ecm.Component<components::Pose>(_entity);
-        math::Vector3d worldLinearVel = poseComp->Data().Rot() *
-            _linearVelocityCmd->Data();
+        math::Vector3d worldLinearVel =
+            poseComp->Data().Rot() * _linearVelocityCmd->Data();
 
         auto worldLinearVelFeature =
             this->entityFreeGroupMap
                 .EntityCast<WorldVelocityCommandFeatureList>(_entity);
-        if (!worldLinearVelFeature)
-        {
+        if (!worldLinearVelFeature) {
           static bool informed{false};
-          if (!informed)
-          {
+          if (!informed) {
             gzdbg << "Attempting to set model linear velocity, but the "
-                   << "physics engine doesn't support velocity commands. "
-                   << "Velocity won't be set."
-                   << std::endl;
+                  << "physics engine doesn't support velocity commands. "
+                  << "Velocity won't be set." << std::endl;
             informed = true;
           }
           return true;
@@ -2672,12 +2454,9 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
   // Update link angular velocity
   _ecm.Each<components::Link, components::AngularVelocityCmd>(
       [&](const Entity &_entity, const components::Link *,
-          const components::AngularVelocityCmd *_angularVelocityCmd)
-      {
-        if (!this->entityLinkMap.HasEntity(_entity))
-        {
-          gzwarn << "Failed to find link [" << _entity
-                  << "]." << std::endl;
+          const components::AngularVelocityCmd *_angularVelocityCmd) {
+        if (!this->entityLinkMap.HasEntity(_entity)) {
+          gzwarn << "Failed to find link [" << _entity << "]." << std::endl;
           return true;
         }
 
@@ -2694,15 +2473,12 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
             this->entityFreeGroupMap
                 .EntityCast<WorldVelocityCommandFeatureList>(_entity);
 
-        if (!worldAngularVelFeature)
-        {
+        if (!worldAngularVelFeature) {
           static bool informed{false};
-          if (!informed)
-          {
+          if (!informed) {
             gzdbg << "Attempting to set link angular velocity, but the "
-                   << "physics engine doesn't support velocity commands. "
-                   << "Velocity won't be set."
-                   << std::endl;
+                  << "physics engine doesn't support velocity commands. "
+                  << "Velocity won't be set." << std::endl;
             informed = true;
           }
           return true;
@@ -2711,10 +2487,11 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
         Entity modelEntity = topLevelModel(_entity, _ecm);
         const components::Pose *modelEntityPoseComp =
             _ecm.Component<components::Pose>(modelEntity);
-        math::Pose3d modelToLinkTransform = this->RelativePose(
-            modelEntity, _entity, _ecm);
-        math::Vector3d worldAngularVel = modelEntityPoseComp->Data().Rot()
-            * modelToLinkTransform.Rot() * _angularVelocityCmd->Data();
+        math::Pose3d modelToLinkTransform =
+            this->RelativePose(modelEntity, _entity, _ecm);
+        math::Vector3d worldAngularVel = modelEntityPoseComp->Data().Rot() *
+                                         modelToLinkTransform.Rot() *
+                                         _angularVelocityCmd->Data();
         worldAngularVelFeature->SetWorldAngularVelocity(
             math::eigen3::convert(worldAngularVel));
 
@@ -2724,12 +2501,9 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
   // Update link linear velocity
   _ecm.Each<components::Link, components::LinearVelocityCmd>(
       [&](const Entity &_entity, const components::Link *,
-          const components::LinearVelocityCmd *_linearVelocityCmd)
-      {
-        if (!this->entityLinkMap.HasEntity(_entity))
-        {
-          gzwarn << "Failed to find link [" << _entity
-                  << "]." << std::endl;
+          const components::LinearVelocityCmd *_linearVelocityCmd) {
+        if (!this->entityLinkMap.HasEntity(_entity)) {
+          gzwarn << "Failed to find link [" << _entity << "]." << std::endl;
           return true;
         }
 
@@ -2745,15 +2519,12 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
         auto worldLinearVelFeature =
             this->entityFreeGroupMap
                 .EntityCast<WorldVelocityCommandFeatureList>(_entity);
-        if (!worldLinearVelFeature)
-        {
+        if (!worldLinearVelFeature) {
           static bool informed{false};
-          if (!informed)
-          {
+          if (!informed) {
             gzdbg << "Attempting to set link linear velocity, but the "
-                   << "physics engine doesn't support velocity commands. "
-                   << "Velocity won't be set."
-                   << std::endl;
+                  << "physics engine doesn't support velocity commands. "
+                  << "Velocity won't be set." << std::endl;
             informed = true;
           }
           return true;
@@ -2763,26 +2534,25 @@ void PhysicsPrivate::UpdatePhysics(EntityComponentManager &_ecm)
         Entity modelEntity = topLevelModel(_entity, _ecm);
         const components::Pose *modelEntityPoseComp =
             _ecm.Component<components::Pose>(modelEntity);
-        math::Pose3d modelToLinkTransform = this->RelativePose(
-            modelEntity, _entity, _ecm);
-        math::Vector3d worldLinearVel = modelEntityPoseComp->Data().Rot()
-            * modelToLinkTransform.Rot() * _linearVelocityCmd->Data();
+        math::Pose3d modelToLinkTransform =
+            this->RelativePose(modelEntity, _entity, _ecm);
+        math::Vector3d worldLinearVel = modelEntityPoseComp->Data().Rot() *
+                                        modelToLinkTransform.Rot() *
+                                        _linearVelocityCmd->Data();
         worldLinearVelFeature->SetWorldLinearVelocity(
             math::eigen3::convert(worldLinearVel));
 
         return true;
       });
 
-
   // Populate bounding box info
   this->UpdateLinksBoundingBoxes(_ecm);
   this->UpdateModelsBoundingBoxes(_ecm);
-}  // NOLINT readability/fn_size
+} // NOLINT readability/fn_size
 // TODO (azeey) Reduce size of function and remove the NOLINT above
 
 //////////////////////////////////////////////////
-void PhysicsPrivate::ResetPhysics(EntityComponentManager &_ecm)
-{
+void PhysicsPrivate::ResetPhysics(EntityComponentManager &_ecm) {
   GZ_PROFILE("PhysicsPrivate::ResetPhysics");
   // Clear worldPoseCmdsToRemove because pose commands that were issued before
   // the reset will be ignored.
@@ -2796,91 +2566,73 @@ void PhysicsPrivate::ResetPhysics(EntityComponentManager &_ecm)
   this->canonicalLinkModelTracker.AddAllModels(_ecm);
 
   // Update link pose, linear velocity, and angular velocity
-  _ecm.Each<components::Link>(
-      [&](const Entity &_entity, const components::Link *)
-      {
-        auto linkPtrPhys = this->entityLinkMap.Get(_entity);
-        if (nullptr == linkPtrPhys)
-        {
-          gzwarn << "Failed to find link [" << _entity << "]." << std::endl;
-          return true;
-        }
+  _ecm.Each<components::Link>([&](const Entity &_entity,
+                                  const components::Link *) {
+    auto linkPtrPhys = this->entityLinkMap.Get(_entity);
+    if (nullptr == linkPtrPhys) {
+      gzwarn << "Failed to find link [" << _entity << "]." << std::endl;
+      return true;
+    }
 
-        auto freeGroup = linkPtrPhys->FindFreeGroup();
-        if (!freeGroup)
-          return true;
+    auto freeGroup = linkPtrPhys->FindFreeGroup();
+    if (!freeGroup)
+      return true;
 
-        this->entityFreeGroupMap.AddEntity(_entity, freeGroup);
+    this->entityFreeGroupMap.AddEntity(_entity, freeGroup);
 
-        if (freeGroup->RootLink() == linkPtrPhys)
-        {
-          auto linkWorldPose = worldPose(_entity, _ecm);
-          freeGroup->SetWorldPose(math::eigen3::convert(linkWorldPose));
-        }
+    if (freeGroup->RootLink() == linkPtrPhys) {
+      auto linkWorldPose = worldPose(_entity, _ecm);
+      freeGroup->SetWorldPose(math::eigen3::convert(linkWorldPose));
+    }
 
-        auto worldAngularVelFeature =
-            this->entityFreeGroupMap
-                .EntityCast<WorldVelocityCommandFeatureList>(_entity);
+    auto worldAngularVelFeature =
+        this->entityFreeGroupMap.EntityCast<WorldVelocityCommandFeatureList>(
+            _entity);
 
-        if (!worldAngularVelFeature)
-        {
-          static bool informed{false};
-          if (!informed)
-          {
-            gzdbg << "Attempting to reset link angular velocity, but the "
-                   << "physics engine doesn't support velocity commands. "
-                   << "Velocity won't be reset."
-                   << std::endl;
-            informed = true;
-          }
-          return true;
-        }
-        else
-        {
-          worldAngularVelFeature->SetWorldAngularVelocity(
-              Eigen::Vector3d::Zero());
-        }
+    if (!worldAngularVelFeature) {
+      static bool informed{false};
+      if (!informed) {
+        gzdbg << "Attempting to reset link angular velocity, but the "
+              << "physics engine doesn't support velocity commands. "
+              << "Velocity won't be reset." << std::endl;
+        informed = true;
+      }
+      return true;
+    } else {
+      worldAngularVelFeature->SetWorldAngularVelocity(Eigen::Vector3d::Zero());
+    }
 
-        auto worldLinearVelFeature =
-            this->entityFreeGroupMap
-                .EntityCast<WorldVelocityCommandFeatureList>(_entity);
-        if (!worldLinearVelFeature)
-        {
-          static bool informed{false};
-          if (!informed)
-          {
-            gzdbg << "Attempting to set link linear velocity, but the "
-                   << "physics engine doesn't support velocity commands. "
-                   << "Velocity won't be set."
-                   << std::endl;
-            informed = true;
-          }
-          return true;
-        }
-        else
-        {
-          worldLinearVelFeature->SetWorldLinearVelocity(
-              Eigen::Vector3d::Zero());
-        }
+    auto worldLinearVelFeature =
+        this->entityFreeGroupMap.EntityCast<WorldVelocityCommandFeatureList>(
+            _entity);
+    if (!worldLinearVelFeature) {
+      static bool informed{false};
+      if (!informed) {
+        gzdbg << "Attempting to set link linear velocity, but the "
+              << "physics engine doesn't support velocity commands. "
+              << "Velocity won't be set." << std::endl;
+        informed = true;
+      }
+      return true;
+    } else {
+      worldLinearVelFeature->SetWorldLinearVelocity(Eigen::Vector3d::Zero());
+    }
 
-        return true;
-      });
+    return true;
+  });
 
   // Handle joint state
   _ecm.Each<components::Joint>(
-      [&](const Entity &_entity, const components::Joint *)
-      {
+      [&](const Entity &_entity, const components::Joint *) {
         auto jointPhys = this->entityJointMap.Get(_entity);
-        if (nullptr == jointPhys)
-        {
+        if (nullptr == jointPhys) {
           gzwarn << "Failed to find joint [" << _entity << "]." << std::endl;
           return true;
         }
 
         // Assume initial joint position and velocities are zero
         // Reset the velocity
-        for (std::size_t i = 0; i < jointPhys->GetDegreesOfFreedom(); ++i)
-        {
+        for (std::size_t i = 0; i < jointPhys->GetDegreesOfFreedom(); ++i) {
           jointPhys->SetVelocity(i, 0.0);
           jointPhys->SetPosition(i, 0.0);
         }
@@ -2897,17 +2649,15 @@ void PhysicsPrivate::ResetPhysics(EntityComponentManager &_ecm)
   // modelWorldPoses and fail. So the workaround here is to update the world
   // poses of all models.
   _ecm.Each<components::Model>(
-      [&](const Entity &_entity, const components::Model *)
-      {
+      [&](const Entity &_entity, const components::Model *) {
         this->modelWorldPoses[_entity] = sim::worldPose(_entity, _ecm);
         return true;
       });
 }
 
 //////////////////////////////////////////////////
-gz::physics::ForwardStep::Output PhysicsPrivate::Step(
-    const std::chrono::steady_clock::duration &_dt)
-{
+gz::physics::ForwardStep::Output
+PhysicsPrivate::Step(const std::chrono::steady_clock::duration &_dt) {
   GZ_PROFILE("PhysicsPrivate::Step");
   physics::ForwardStep::Input input;
   physics::ForwardStep::State state;
@@ -2915,8 +2665,7 @@ gz::physics::ForwardStep::Output PhysicsPrivate::Step(
 
   input.Get<std::chrono::steady_clock::duration>() = _dt;
 
-  for (const auto &world : this->entityWorldMap.Map())
-  {
+  for (const auto &world : this->entityWorldMap.Map()) {
     world.second->Step(output, state, input);
   }
 
@@ -2924,9 +2673,9 @@ gz::physics::ForwardStep::Output PhysicsPrivate::Step(
 }
 
 //////////////////////////////////////////////////
-math::Pose3d PhysicsPrivate::RelativePose(const Entity &_from,
-  const Entity &_to, const EntityComponentManager &_ecm) const
-{
+math::Pose3d
+PhysicsPrivate::RelativePose(const Entity &_from, const Entity &_to,
+                             const EntityComponentManager &_ecm) const {
   math::Pose3d transform;
 
   if (_from == _to)
@@ -2934,13 +2683,11 @@ math::Pose3d PhysicsPrivate::RelativePose(const Entity &_from,
 
   auto currentEntity = _to;
   auto parentComp = _ecm.Component<components::ParentEntity>(_to);
-  while (parentComp)
-  {
+  while (parentComp) {
     auto parentEntity = parentComp->Data();
 
     // get the entity pose
-    auto entityPoseComp =
-      _ecm.Component<components::Pose>(currentEntity);
+    auto entityPoseComp = _ecm.Component<components::Pose>(currentEntity);
 
     // update transform
     transform = entityPoseComp->Data() * transform;
@@ -2952,8 +2699,7 @@ math::Pose3d PhysicsPrivate::RelativePose(const Entity &_from,
     currentEntity = parentEntity;
 
     // get entity's parent
-    parentComp = _ecm.Component<components::ParentEntity>(
-      parentEntity);
+    parentComp = _ecm.Component<components::ParentEntity>(parentEntity);
   }
 
   return transform;
@@ -2962,99 +2708,85 @@ math::Pose3d PhysicsPrivate::RelativePose(const Entity &_from,
 //////////////////////////////////////////////////
 std::map<Entity, physics::FrameData3d> PhysicsPrivate::ChangedLinks(
     EntityComponentManager &_ecm,
-    const gz::physics::ForwardStep::Output &_updatedLinks)
-{
+    const gz::physics::ForwardStep::Output &_updatedLinks) {
   GZ_PROFILE("Links Frame Data");
 
   std::map<Entity, physics::FrameData3d> linkFrameData;
 
   // Check to see if the physics engine gave a list of changed poses. If not, we
   // will iterate through all of the links via the ECM to see which ones changed
-  if (_updatedLinks.Has<gz::physics::ChangedWorldPoses>())
-  {
+  if (_updatedLinks.Has<gz::physics::ChangedWorldPoses>()) {
     for (const auto &link :
-        _updatedLinks.Query<gz::physics::ChangedWorldPoses>()->entries)
-    {
+         _updatedLinks.Query<gz::physics::ChangedWorldPoses>()->entries) {
       // get the gazebo entity that matches the updated physics link entity
       const auto linkPhys = this->entityLinkMap.GetPhysicsEntityPtr(link.body);
-      if (nullptr == linkPhys)
-      {
+      if (nullptr == linkPhys) {
         gzerr << "Internal error: a physics entity ptr with an ID of ["
-          << link.body << "] does not exist." << std::endl;
+              << link.body << "] does not exist." << std::endl;
         continue;
       }
       auto entity = this->entityLinkMap.Get(linkPhys);
-      if (entity == kNullEntity)
-      {
+      if (entity == kNullEntity) {
         gzerr << "Internal error: no gazebo entity matches the physics entity "
-          << "with ID [" << link.body << "]." << std::endl;
+              << "with ID [" << link.body << "]." << std::endl;
         continue;
       }
 
       auto frameData = linkPhys->FrameDataRelativeToWorld();
       linkFrameData[entity] = frameData;
     }
-  }
-  else
-  {
-    _ecm.Each<components::Link>(
-      [&](const Entity &_entity, components::Link *) -> bool
-      {
-        if (this->staticEntities.find(_entity) != this->staticEntities.end() ||
-            _ecm.EntityHasComponentType(_entity, components::Recreate::typeId))
-        {
-          return true;
-        }
-
-        // This `once` variable is here to aid in debugging, make sure to
-        // remove it.
-        auto linkPhys = this->entityLinkMap.Get(_entity);
-        if (nullptr == linkPhys)
-        {
-          if (this->linkAddedToModel.find(_entity) ==
-              this->linkAddedToModel.end())
-          {
-            // ignore links from actors for now
-            auto parentId =
-                _ecm.Component<components::ParentEntity>(_entity)->Data();
-            if (!_ecm.Component<components::Actor>(parentId))
-            {
-              gzerr << "Internal error: link [" << _entity
-                    << "] not in entity map" << std::endl;
-            }
-          }
-          return true;
-        }
-
-        auto frameData = linkPhys->FrameDataRelativeToWorld();
-
-        // update the link pose if this is the first update,
-        // or if the link pose has changed since the last update
-        // (if the link pose hasn't changed, there's no need for a pose update)
-        const auto worldPoseMath3d = gz::math::eigen3::convert(
-            frameData.pose);
-        if ((this->linkWorldPoses.find(_entity) == this->linkWorldPoses.end())
-            || !this->pose3Eql(this->linkWorldPoses[_entity], worldPoseMath3d))
-        {
-          // cache the updated link pose to check if the link pose has changed
-          // during the next iteration
-          this->linkWorldPoses[_entity] = worldPoseMath3d;
-
-          linkFrameData[_entity] = frameData;
-        }
-
+  } else {
+    _ecm.Each<components::Link>([&](const Entity &_entity,
+                                    components::Link *) -> bool {
+      if (this->staticEntities.find(_entity) != this->staticEntities.end() ||
+          _ecm.EntityHasComponentType(_entity, components::Recreate::typeId)) {
         return true;
-      });
+      }
+
+      // This `once` variable is here to aid in debugging, make sure to
+      // remove it.
+      auto linkPhys = this->entityLinkMap.Get(_entity);
+      if (nullptr == linkPhys) {
+        if (this->linkAddedToModel.find(_entity) ==
+            this->linkAddedToModel.end()) {
+          // ignore links from actors for now
+          auto parentId =
+              _ecm.Component<components::ParentEntity>(_entity)->Data();
+          if (!_ecm.Component<components::Actor>(parentId)) {
+            gzerr << "Internal error: link [" << _entity
+                  << "] not in entity map" << std::endl;
+          }
+        }
+        return true;
+      }
+
+      auto frameData = linkPhys->FrameDataRelativeToWorld();
+
+      // update the link pose if this is the first update,
+      // or if the link pose has changed since the last update
+      // (if the link pose hasn't changed, there's no need for a pose update)
+      const auto worldPoseMath3d = gz::math::eigen3::convert(frameData.pose);
+      if ((this->linkWorldPoses.find(_entity) == this->linkWorldPoses.end()) ||
+          !this->pose3Eql(this->linkWorldPoses[_entity], worldPoseMath3d)) {
+        // cache the updated link pose to check if the link pose has changed
+        // during the next iteration
+        this->linkWorldPoses[_entity] = worldPoseMath3d;
+
+        linkFrameData[_entity] = frameData;
+      }
+
+      return true;
+    });
   }
 
   return linkFrameData;
 }
 
 //////////////////////////////////////////////////
-void PhysicsPrivate::UpdateModelPose(const Entity _model,
-    const Entity _canonicalLink, EntityComponentManager &_ecm,
-    std::map<Entity, physics::FrameData3d> &_linkFrameData)
-{
+void PhysicsPrivate::UpdateModelPose(
+    const Entity _model, const Entity _canonicalLink,
+    EntityComponentManager &_ecm,
+    std::map<Entity, physics::FrameData3d> &_linkFrameData) {
   std::optional<math::Pose3d> parentWorldPose;
 
   // If this model is nested, the pose of the parent model has already
@@ -3062,11 +2794,9 @@ void PhysicsPrivate::UpdateModelPose(const Entity _model,
   // topological order. We expect to find the updated pose in
   // this->modelWorldPoses. If not found, this must not be nested, so this
   // model's pose component would reflect it's absolute pose.
-  auto parentModelPoseIt =
-    this->modelWorldPoses.find(
-        _ecm.Component<components::ParentEntity>(_model)->Data());
-  if (parentModelPoseIt != this->modelWorldPoses.end())
-  {
+  auto parentModelPoseIt = this->modelWorldPoses.find(
+      _ecm.Component<components::ParentEntity>(_model)->Data());
+  if (parentModelPoseIt != this->modelWorldPoses.end()) {
     parentWorldPose = parentModelPoseIt->second;
   }
 
@@ -3100,13 +2830,9 @@ void PhysicsPrivate::UpdateModelPose(const Entity _model,
 
   // update model's pose
   auto modelPose = _ecm.Component<components::Pose>(_model);
-  if (parentWorldPose)
-  {
-    *modelPose =
-        components::Pose(parentWorldPose->Inverse() * modelWorldPose);
-  }
-  else
-  {
+  if (parentWorldPose) {
+    *modelPose = components::Pose(parentWorldPose->Inverse() * modelWorldPose);
+  } else {
     // This is a non-nested model and parentWorldPose would be identity
     // because it would be the pose of the parent (world) w.r.t the world.
     *modelPose = components::Pose(modelWorldPose);
@@ -3119,8 +2845,7 @@ void PhysicsPrivate::UpdateModelPose(const Entity _model,
   // model must be updated (whether the link actually changed pose or not)
   // since link poses are saved w.r.t. their parent model
   auto model = sim::Model(_model);
-  for (const auto &childLink : model.Links(_ecm))
-  {
+  for (const auto &childLink : model.Links(_ecm)) {
     // skip links that are already marked as a link to be updated
     if (_linkFrameData.find(childLink) != _linkFrameData.end())
       continue;
@@ -3135,12 +2860,10 @@ void PhysicsPrivate::UpdateModelPose(const Entity _model,
   // since nested model poses are saved w.r.t. the nested model's parent
   // pose, we must also update any nested models that have a different
   // canonical link
-  for (const auto &nestedModel : model.Models(_ecm))
-  {
+  for (const auto &nestedModel : model.Models(_ecm)) {
     auto nestedModelCanonicalLinkComp =
-      _ecm.Component<components::ModelCanonicalLink>(nestedModel);
-    if (!nestedModelCanonicalLinkComp)
-    {
+        _ecm.Component<components::ModelCanonicalLink>(nestedModel);
+    if (!nestedModelCanonicalLinkComp) {
       auto staticComp = _ecm.Component<components::Static>(nestedModel);
       if (!staticComp || !staticComp->Data())
         gzerr << "Model [" << nestedModel << "] has no canonical link\n";
@@ -3158,7 +2881,7 @@ void PhysicsPrivate::UpdateModelPose(const Entity _model,
     // the models that have this canonical link are updated
     physics::FrameData3d canonicalLinkFrameData;
     if (!this->GetFrameDataRelativeToWorld(nestedCanonicalLink,
-          canonicalLinkFrameData))
+                                           canonicalLinkFrameData))
       continue;
 
     _linkFrameData[nestedCanonicalLink] = canonicalLinkFrameData;
@@ -3167,16 +2890,13 @@ void PhysicsPrivate::UpdateModelPose(const Entity _model,
 
 //////////////////////////////////////////////////
 bool PhysicsPrivate::GetFrameDataRelativeToWorld(const Entity _entity,
-    physics::FrameData3d &_data)
-{
+                                                 physics::FrameData3d &_data) {
   auto entityPhys = this->entityLinkMap.Get(_entity);
-  if (nullptr == entityPhys)
-  {
+  if (nullptr == entityPhys) {
     // Suppress error message if the link has just been added to the model.
-    if (this->linkAddedToModel.find(_entity) == this->linkAddedToModel.end())
-    {
-      gzerr << "Internal error: entity [" << _entity
-        << "] not in entity map" << std::endl;
+    if (this->linkAddedToModel.find(_entity) == this->linkAddedToModel.end()) {
+      gzerr << "Internal error: entity [" << _entity << "] not in entity map"
+            << std::endl;
     }
     return false;
   }
@@ -3186,41 +2906,36 @@ bool PhysicsPrivate::GetFrameDataRelativeToWorld(const Entity _entity,
 }
 
 //////////////////////////////////////////////////
-void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
-    std::map<Entity, physics::FrameData3d> &_linkFrameData)
-{
+void PhysicsPrivate::UpdateSim(
+    EntityComponentManager &_ecm,
+    std::map<Entity, physics::FrameData3d> &_linkFrameData) {
   GZ_PROFILE("PhysicsPrivate::UpdateSim");
 
   // Populate world components with default values
   _ecm.EachNew<components::World>(
-      [&](const Entity &_entity,
-        const components::World *)->bool
-      {
+      [&](const Entity &_entity, const components::World *) -> bool {
         // If not provided by ECM, create component with values from physics if
         // those features are available
         auto collisionDetectorComp =
             _ecm.Component<components::PhysicsCollisionDetector>(_entity);
-        if (!collisionDetectorComp)
-        {
+        if (!collisionDetectorComp) {
           auto collisionDetectorFeature =
               this->entityWorldMap.EntityCast<CollisionDetectorFeatureList>(
-              _entity);
-          if (collisionDetectorFeature)
-          {
-            _ecm.CreateComponent(_entity, components::PhysicsCollisionDetector(
-                collisionDetectorFeature->GetCollisionDetector()));
+                  _entity);
+          if (collisionDetectorFeature) {
+            _ecm.CreateComponent(
+                _entity, components::PhysicsCollisionDetector(
+                             collisionDetectorFeature->GetCollisionDetector()));
           }
         }
 
         auto solverComp = _ecm.Component<components::PhysicsSolver>(_entity);
-        if (!solverComp)
-        {
+        if (!solverComp) {
           auto solverFeature =
               this->entityWorldMap.EntityCast<SolverFeatureList>(_entity);
-          if (solverFeature)
-          {
-            _ecm.CreateComponent(_entity,
-                components::PhysicsSolver(solverFeature->GetSolver()));
+          if (solverFeature) {
+            _ecm.CreateComponent(
+                _entity, components::PhysicsSolver(solverFeature->GetSolver()));
           }
         }
 
@@ -3232,13 +2947,12 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   // make sure we have an up-to-date mapping of canonical links to their models
   this->canonicalLinkModelTracker.AddNewModels(_ecm);
 
-  for (const auto &[linkEntity, frameData] : _linkFrameData)
-  {
+  for (const auto &[linkEntity, frameData] : _linkFrameData) {
     // get a topological ordering of the models that have linkEntity as the
     // model's canonical link. If linkEntity isn't a canonical link for any
     // models, canonicalLinkModels will be empty
     auto canonicalLinkModels =
-      this->canonicalLinkModelTracker.CanonicalLinkModels(linkEntity);
+        this->canonicalLinkModelTracker.CanonicalLinkModels(linkEntity);
 
     // Update poses for all of the models that have this changed canonical link
     // (linkEntity). Since we have the models in topological order and
@@ -3258,21 +2972,17 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
 
   // Link poses, velocities...
   GZ_PROFILE_BEGIN("Links");
-  for (const auto &[entity, frameData] : _linkFrameData)
-  {
+  for (const auto &[entity, frameData] : _linkFrameData) {
     GZ_PROFILE_BEGIN("Local pose");
-    auto canonicalLink =
-        _ecm.Component<components::CanonicalLink>(entity);
+    auto canonicalLink = _ecm.Component<components::CanonicalLink>(entity);
 
     const auto &worldPose = frameData.pose;
     const auto parentEntity = _ecm.ParentEntity(entity);
 
-    if (!canonicalLink)
-    {
+    if (!canonicalLink) {
       // Compute the relative pose of this link from the parent model
       auto parentModelPoseIt = this->modelWorldPoses.find(parentEntity);
-      if (parentModelPoseIt == this->modelWorldPoses.end())
-      {
+      if (parentModelPoseIt == this->modelWorldPoses.end()) {
         gzerr << "Internal error: parent model [" << parentEntity
               << "] does not have a world pose available for child entity["
               << entity << "]" << std::endl;
@@ -3284,9 +2994,9 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
       // to the parent. Same for links inside nested models.
       auto pose = _ecm.Component<components::Pose>(entity);
       *pose = components::Pose(parentWorldPose.Inverse() *
-                                math::eigen3::convert(worldPose));
+                               math::eigen3::convert(worldPose));
       _ecm.SetChanged(entity, components::Pose::typeId,
-          ComponentState::PeriodicChange);
+                      ComponentState::PeriodicChange);
     }
     GZ_PROFILE_END();
 
@@ -3294,132 +3004,111 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
     // now these components are updated only if another system has created
     // the corresponding component on the entity.
     auto worldPoseComp = _ecm.Component<components::WorldPose>(entity);
-    if (worldPoseComp)
-    {
-      auto state =
-          worldPoseComp->SetData(math::eigen3::convert(frameData.pose),
-          this->pose3Eql) ?
-          ComponentState::PeriodicChange :
-          ComponentState::NoChange;
+    if (worldPoseComp) {
+      auto state = worldPoseComp->SetData(math::eigen3::convert(frameData.pose),
+                                          this->pose3Eql)
+                       ? ComponentState::PeriodicChange
+                       : ComponentState::NoChange;
       _ecm.SetChanged(entity, components::WorldPose::typeId, state);
     }
 
     // Velocity in world coordinates
     auto worldLinVelComp =
         _ecm.Component<components::WorldLinearVelocity>(entity);
-    if (worldLinVelComp)
-    {
-      auto state = worldLinVelComp->SetData(
-            math::eigen3::convert(frameData.linearVelocity),
-            this->vec3Eql) ?
-            ComponentState::PeriodicChange :
-            ComponentState::NoChange;
-      _ecm.SetChanged(entity,
-          components::WorldLinearVelocity::typeId, state);
+    if (worldLinVelComp) {
+      auto state =
+          worldLinVelComp->SetData(
+              math::eigen3::convert(frameData.linearVelocity), this->vec3Eql)
+              ? ComponentState::PeriodicChange
+              : ComponentState::NoChange;
+      _ecm.SetChanged(entity, components::WorldLinearVelocity::typeId, state);
     }
 
     // Angular velocity in world frame coordinates
     auto worldAngVelComp =
         _ecm.Component<components::WorldAngularVelocity>(entity);
-    if (worldAngVelComp)
-    {
-      auto state = worldAngVelComp->SetData(
-          math::eigen3::convert(frameData.angularVelocity),
-          this->vec3Eql) ?
-          ComponentState::PeriodicChange :
-          ComponentState::NoChange;
-      _ecm.SetChanged(entity,
-          components::WorldAngularVelocity::typeId, state);
+    if (worldAngVelComp) {
+      auto state =
+          worldAngVelComp->SetData(
+              math::eigen3::convert(frameData.angularVelocity), this->vec3Eql)
+              ? ComponentState::PeriodicChange
+              : ComponentState::NoChange;
+      _ecm.SetChanged(entity, components::WorldAngularVelocity::typeId, state);
     }
 
     // Acceleration in world frame coordinates
     auto worldLinAccelComp =
         _ecm.Component<components::WorldLinearAcceleration>(entity);
-    if (worldLinAccelComp)
-    {
+    if (worldLinAccelComp) {
       auto state = worldLinAccelComp->SetData(
-          math::eigen3::convert(frameData.linearAcceleration),
-          this->vec3Eql) ?
-          ComponentState::PeriodicChange :
-          ComponentState::NoChange;
-      _ecm.SetChanged(entity,
-          components::WorldLinearAcceleration::typeId, state);
+                       math::eigen3::convert(frameData.linearAcceleration),
+                       this->vec3Eql)
+                       ? ComponentState::PeriodicChange
+                       : ComponentState::NoChange;
+      _ecm.SetChanged(entity, components::WorldLinearAcceleration::typeId,
+                      state);
     }
 
     // Angular acceleration in world frame coordinates
     auto worldAngAccelComp =
         _ecm.Component<components::WorldAngularAcceleration>(entity);
 
-    if (worldAngAccelComp)
-    {
+    if (worldAngAccelComp) {
       auto state = worldAngAccelComp->SetData(
-          math::eigen3::convert(frameData.angularAcceleration),
-          this->vec3Eql) ?
-          ComponentState::PeriodicChange :
-          ComponentState::NoChange;
-      _ecm.SetChanged(entity,
-          components::WorldAngularAcceleration::typeId, state);
+                       math::eigen3::convert(frameData.angularAcceleration),
+                       this->vec3Eql)
+                       ? ComponentState::PeriodicChange
+                       : ComponentState::NoChange;
+      _ecm.SetChanged(entity, components::WorldAngularAcceleration::typeId,
+                      state);
     }
 
     const Eigen::Matrix3d R_bs = worldPose.linear().transpose(); // NOLINT
 
     // Velocity in body-fixed frame coordinates
-    auto bodyLinVelComp =
-        _ecm.Component<components::LinearVelocity>(entity);
-    if (bodyLinVelComp)
-    {
+    auto bodyLinVelComp = _ecm.Component<components::LinearVelocity>(entity);
+    if (bodyLinVelComp) {
       Eigen::Vector3d bodyLinVel = R_bs * frameData.linearVelocity;
-      auto state =
-          bodyLinVelComp->SetData(math::eigen3::convert(bodyLinVel),
-          this->vec3Eql) ?
-          ComponentState::PeriodicChange :
-          ComponentState::NoChange;
+      auto state = bodyLinVelComp->SetData(math::eigen3::convert(bodyLinVel),
+                                           this->vec3Eql)
+                       ? ComponentState::PeriodicChange
+                       : ComponentState::NoChange;
       _ecm.SetChanged(entity, components::LinearVelocity::typeId, state);
     }
 
     // Angular velocity in body-fixed frame coordinates
-    auto bodyAngVelComp =
-        _ecm.Component<components::AngularVelocity>(entity);
-    if (bodyAngVelComp)
-    {
+    auto bodyAngVelComp = _ecm.Component<components::AngularVelocity>(entity);
+    if (bodyAngVelComp) {
       Eigen::Vector3d bodyAngVel = R_bs * frameData.angularVelocity;
-      auto state =
-          bodyAngVelComp->SetData(math::eigen3::convert(bodyAngVel),
-          this->vec3Eql) ?
-          ComponentState::PeriodicChange :
-          ComponentState::NoChange;
-      _ecm.SetChanged(entity, components::AngularVelocity::typeId,
-          state);
+      auto state = bodyAngVelComp->SetData(math::eigen3::convert(bodyAngVel),
+                                           this->vec3Eql)
+                       ? ComponentState::PeriodicChange
+                       : ComponentState::NoChange;
+      _ecm.SetChanged(entity, components::AngularVelocity::typeId, state);
     }
 
     // Acceleration in body-fixed frame coordinates
     auto bodyLinAccelComp =
         _ecm.Component<components::LinearAcceleration>(entity);
-    if (bodyLinAccelComp)
-    {
+    if (bodyLinAccelComp) {
       Eigen::Vector3d bodyLinAccel = R_bs * frameData.linearAcceleration;
-      auto state =
-          bodyLinAccelComp->SetData(math::eigen3::convert(bodyLinAccel),
-          this->vec3Eql)?
-          ComponentState::PeriodicChange :
-          ComponentState::NoChange;
-      _ecm.SetChanged(entity, components::LinearAcceleration::typeId,
-          state);
+      auto state = bodyLinAccelComp->SetData(
+                       math::eigen3::convert(bodyLinAccel), this->vec3Eql)
+                       ? ComponentState::PeriodicChange
+                       : ComponentState::NoChange;
+      _ecm.SetChanged(entity, components::LinearAcceleration::typeId, state);
     }
 
     // Angular acceleration in world frame coordinates
     auto bodyAngAccelComp =
         _ecm.Component<components::AngularAcceleration>(entity);
-    if (bodyAngAccelComp)
-    {
+    if (bodyAngAccelComp) {
       Eigen::Vector3d bodyAngAccel = R_bs * frameData.angularAcceleration;
-      auto state =
-          bodyAngAccelComp->SetData(math::eigen3::convert(bodyAngAccel),
-          this->vec3Eql) ?
-          ComponentState::PeriodicChange :
-          ComponentState::NoChange;
-      _ecm.SetChanged(entity, components::AngularAcceleration::typeId,
-          state);
+      auto state = bodyAngAccelComp->SetData(
+                       math::eigen3::convert(bodyAngAccel), this->vec3Eql)
+                       ? ComponentState::PeriodicChange
+                       : ComponentState::NoChange;
+      _ecm.SetChanged(entity, components::AngularAcceleration::typeId, state);
     }
   }
   GZ_PROFILE_END();
@@ -3435,15 +3124,12 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
 
   GZ_PROFILE_BEGIN("Sensors / collisions");
   // world pose
-  _ecm.Each<components::Pose, components::WorldPose,
-            components::ParentEntity>(
-      [&](const Entity &,
-          const components::Pose *_pose, components::WorldPose *_worldPose,
-          const components::ParentEntity *_parent)->bool
-      {
+  _ecm.Each<components::Pose, components::WorldPose, components::ParentEntity>(
+      [&](const Entity &, const components::Pose *_pose,
+          components::WorldPose *_worldPose,
+          const components::ParentEntity *_parent) -> bool {
         // check if parent entity is a link, e.g. entity is sensor / collision
-        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data()))
-        {
+        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data())) {
           const auto entityFrameData =
               this->LinkFrameDataAtOffset(linkPhys, _pose->Data());
 
@@ -3457,14 +3143,11 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   // world linear velocity
   _ecm.Each<components::Pose, components::WorldLinearVelocity,
             components::ParentEntity>(
-      [&](const Entity &,
-          const components::Pose *_pose,
+      [&](const Entity &, const components::Pose *_pose,
           components::WorldLinearVelocity *_worldLinearVel,
-          const components::ParentEntity *_parent)->bool
-      {
+          const components::ParentEntity *_parent) -> bool {
         // check if parent entity is a link, e.g. entity is sensor / collision
-        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data()))
-        {
+        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data())) {
           const auto entityFrameData =
               this->LinkFrameDataAtOffset(linkPhys, _pose->Data());
 
@@ -3479,39 +3162,34 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   // body linear velocity
   _ecm.Each<components::Pose, components::LinearVelocity,
             components::ParentEntity>(
-    [&](const Entity&, const components::Pose *_pose,
-        components::LinearVelocity *_linearVel,
-        const components::ParentEntity *_parent)->bool
-    {
-      // check if parent entity is a link, e.g. entity is sensor / collision
-      if (auto linkPhys = this->entityLinkMap.Get(_parent->Data()))
-      {
-        const auto entityFrameData =
-            this->LinkFrameDataAtOffset(linkPhys, _pose->Data());
+      [&](const Entity &, const components::Pose *_pose,
+          components::LinearVelocity *_linearVel,
+          const components::ParentEntity *_parent) -> bool {
+        // check if parent entity is a link, e.g. entity is sensor / collision
+        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data())) {
+          const auto entityFrameData =
+              this->LinkFrameDataAtOffset(linkPhys, _pose->Data());
 
-        auto entityWorldPose = math::eigen3::convert(entityFrameData.pose);
-        math::Vector3d entityWorldLinearVel =
-            math::eigen3::convert(entityFrameData.linearVelocity);
+          auto entityWorldPose = math::eigen3::convert(entityFrameData.pose);
+          math::Vector3d entityWorldLinearVel =
+              math::eigen3::convert(entityFrameData.linearVelocity);
 
-        auto entityBodyLinearVel =
-            entityWorldPose.Rot().RotateVectorReverse(entityWorldLinearVel);
-        *_linearVel = components::LinearVelocity(entityBodyLinearVel);
-      }
+          auto entityBodyLinearVel =
+              entityWorldPose.Rot().RotateVectorReverse(entityWorldLinearVel);
+          *_linearVel = components::LinearVelocity(entityBodyLinearVel);
+        }
 
-      return true;
-    });
+        return true;
+      });
 
   // world angular velocity
   _ecm.Each<components::Pose, components::WorldAngularVelocity,
             components::ParentEntity>(
-      [&](const Entity&,
-          const components::Pose *_pose,
+      [&](const Entity &, const components::Pose *_pose,
           components::WorldAngularVelocity *_worldAngularVel,
-          const components::ParentEntity *_parent)->bool
-      {
+          const components::ParentEntity *_parent) -> bool {
         // check if parent entity is a link, e.g. entity is sensor / collision
-        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data()))
-        {
+        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data())) {
           const auto entityFrameData =
               this->LinkFrameDataAtOffset(linkPhys, _pose->Data());
 
@@ -3526,14 +3204,11 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   // body angular velocity
   _ecm.Each<components::Pose, components::AngularVelocity,
             components::ParentEntity>(
-      [&](const Entity &,
-          const components::Pose *_pose,
+      [&](const Entity &, const components::Pose *_pose,
           components::AngularVelocity *_angularVel,
-          const components::ParentEntity *_parent)->bool
-      {
+          const components::ParentEntity *_parent) -> bool {
         // check if parent entity is a link, e.g. entity is sensor / collision
-        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data()))
-        {
+        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data())) {
           const auto entityFrameData =
               this->LinkFrameDataAtOffset(linkPhys, _pose->Data());
 
@@ -3552,13 +3227,10 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   // world linear acceleration
   _ecm.Each<components::Pose, components::WorldLinearAcceleration,
             components::ParentEntity>(
-      [&](const Entity &,
-          const components::Pose *_pose,
+      [&](const Entity &, const components::Pose *_pose,
           components::WorldLinearAcceleration *_worldLinearAcc,
-          const components::ParentEntity *_parent)->bool
-      {
-        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data()))
-        {
+          const components::ParentEntity *_parent) -> bool {
+        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data())) {
           const auto entityFrameData =
               this->LinkFrameDataAtOffset(linkPhys, _pose->Data());
 
@@ -3573,13 +3245,10 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   // body linear acceleration
   _ecm.Each<components::Pose, components::LinearAcceleration,
             components::ParentEntity>(
-      [&](const Entity &,
-          const components::Pose *_pose,
+      [&](const Entity &, const components::Pose *_pose,
           components::LinearAcceleration *_linearAcc,
-          const components::ParentEntity *_parent)->bool
-      {
-        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data()))
-        {
+          const components::ParentEntity *_parent) -> bool {
+        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data())) {
           const auto entityFrameData =
               this->LinkFrameDataAtOffset(linkPhys, _pose->Data());
 
@@ -3598,13 +3267,10 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   // world angular acceleration
   _ecm.Each<components::Pose, components::WorldAngularAcceleration,
             components::ParentEntity>(
-      [&](const Entity &,
-          const components::Pose *_pose,
+      [&](const Entity &, const components::Pose *_pose,
           components::WorldAngularAcceleration *_worldAngularAcc,
-          const components::ParentEntity *_parent)->bool
-      {
-        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data()))
-        {
+          const components::ParentEntity *_parent) -> bool {
+        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data())) {
           const auto entityFrameData =
               this->LinkFrameDataAtOffset(linkPhys, _pose->Data());
 
@@ -3619,13 +3285,10 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   // body angular acceleration
   _ecm.Each<components::Pose, components::AngularAcceleration,
             components::ParentEntity>(
-      [&](const Entity &,
-          const components::Pose *_pose,
+      [&](const Entity &, const components::Pose *_pose,
           components::AngularAcceleration *_angularAcc,
-          const components::ParentEntity *_parent)->bool
-      {
-        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data()))
-        {
+          const components::ParentEntity *_parent) -> bool {
+        if (auto linkPhys = this->entityLinkMap.Get(_parent->Data())) {
           const auto entityFrameData =
               this->LinkFrameDataAtOffset(linkPhys, _pose->Data());
 
@@ -3646,105 +3309,90 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   GZ_PROFILE_BEGIN("Clear / reset components");
   std::vector<Entity> entitiesPositionReset;
   _ecm.Each<components::JointPositionReset>(
-      [&](const Entity &_entity, components::JointPositionReset *) -> bool
-      {
+      [&](const Entity &_entity, components::JointPositionReset *) -> bool {
         entitiesPositionReset.push_back(_entity);
         return true;
       });
 
-  for (const auto entity : entitiesPositionReset)
-  {
+  for (const auto entity : entitiesPositionReset) {
     _ecm.RemoveComponent<components::JointPositionReset>(entity);
   }
 
   std::vector<Entity> entitiesVelocityReset;
   _ecm.Each<components::JointVelocityReset>(
-      [&](const Entity &_entity, components::JointVelocityReset *) -> bool
-      {
+      [&](const Entity &_entity, components::JointVelocityReset *) -> bool {
         entitiesVelocityReset.push_back(_entity);
         return true;
       });
 
-  for (const auto entity : entitiesVelocityReset)
-  {
+  for (const auto entity : entitiesVelocityReset) {
     _ecm.RemoveComponent<components::JointVelocityReset>(entity);
   }
 
   std::vector<Entity> entitiesCustomContactSurface;
   _ecm.Each<components::EnableContactSurfaceCustomization>(
       [&](const Entity &_entity,
-      components::EnableContactSurfaceCustomization *) -> bool
-      {
+          components::EnableContactSurfaceCustomization *) -> bool {
         entitiesCustomContactSurface.push_back(_entity);
         return true;
       });
 
-  for (const auto entity : entitiesCustomContactSurface)
-  {
+  for (const auto entity : entitiesCustomContactSurface) {
     _ecm.RemoveComponent<components::EnableContactSurfaceCustomization>(entity);
   }
 
   // Clear pending commands
   _ecm.Each<components::JointForceCmd>(
-      [&](const Entity &, components::JointForceCmd *_force) -> bool
-      {
+      [&](const Entity &, components::JointForceCmd *_force) -> bool {
         std::fill(_force->Data().begin(), _force->Data().end(), 0.0);
         return true;
       });
 
-  _ecm.Each<components::ExternalWorldWrenchCmd >(
-      [&](const Entity &, components::ExternalWorldWrenchCmd *_wrench) -> bool
-      {
+  _ecm.Each<components::ExternalWorldWrenchCmd>(
+      [&](const Entity &, components::ExternalWorldWrenchCmd *_wrench) -> bool {
         _wrench->Data().Clear();
         return true;
       });
 
   _ecm.Each<components::JointPositionLimitsCmd>(
-      [&](const Entity &, components::JointPositionLimitsCmd *_limits) -> bool
-      {
+      [&](const Entity &, components::JointPositionLimitsCmd *_limits) -> bool {
         _limits->Data().clear();
         return true;
       });
 
   _ecm.Each<components::JointVelocityLimitsCmd>(
-      [&](const Entity &, components::JointVelocityLimitsCmd *_limits) -> bool
-      {
+      [&](const Entity &, components::JointVelocityLimitsCmd *_limits) -> bool {
         _limits->Data().clear();
         return true;
       });
 
   _ecm.Each<components::JointEffortLimitsCmd>(
-      [&](const Entity &, components::JointEffortLimitsCmd *_limits) -> bool
-      {
+      [&](const Entity &, components::JointEffortLimitsCmd *_limits) -> bool {
         _limits->Data().clear();
         return true;
       });
 
   _ecm.Each<components::JointVelocityCmd>(
-      [&](const Entity &, components::JointVelocityCmd *_vel) -> bool
-      {
+      [&](const Entity &, components::JointVelocityCmd *_vel) -> bool {
         std::fill(_vel->Data().begin(), _vel->Data().end(), 0.0);
         return true;
       });
 
   _ecm.Each<components::SlipComplianceCmd>(
-      [&](const Entity &, components::SlipComplianceCmd *_slip) -> bool
-      {
+      [&](const Entity &, components::SlipComplianceCmd *_slip) -> bool {
         std::fill(_slip->Data().begin(), _slip->Data().end(), 0.0);
         return true;
       });
   GZ_PROFILE_END();
 
   _ecm.Each<components::AngularVelocityCmd>(
-      [&](const Entity &, components::AngularVelocityCmd *_vel) -> bool
-      {
+      [&](const Entity &, components::AngularVelocityCmd *_vel) -> bool {
         _vel->Data() = math::Vector3d::Zero;
         return true;
       });
 
   _ecm.Each<components::LinearVelocityCmd>(
-      [&](const Entity &, components::LinearVelocityCmd *_vel) -> bool
-      {
+      [&](const Entity &, components::LinearVelocityCmd *_vel) -> bool {
         _vel->Data() = math::Vector3d::Zero;
         return true;
       });
@@ -3753,17 +3401,14 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   GZ_PROFILE_BEGIN("Joints");
   _ecm.Each<components::Joint, components::JointPosition>(
       [&](const Entity &_entity, components::Joint *,
-          components::JointPosition *_jointPos) -> bool
-      {
-        if (auto jointPhys = this->entityJointMap.Get(_entity))
-        {
+          components::JointPosition *_jointPos) -> bool {
+        if (auto jointPhys = this->entityJointMap.Get(_entity)) {
           _jointPos->Data().resize(jointPhys->GetDegreesOfFreedom());
-          for (std::size_t i = 0; i < jointPhys->GetDegreesOfFreedom(); ++i)
-          {
+          for (std::size_t i = 0; i < jointPhys->GetDegreesOfFreedom(); ++i) {
             _jointPos->Data()[i] = jointPhys->GetPosition(i);
           }
           _ecm.SetChanged(_entity, components::JointPosition::typeId,
-              ComponentState::PeriodicChange);
+                          ComponentState::PeriodicChange);
         }
         return true;
       });
@@ -3771,14 +3416,10 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   // Update joint Velocities
   _ecm.Each<components::Joint, components::JointVelocity>(
       [&](const Entity &_entity, components::Joint *,
-          components::JointVelocity *_jointVel) -> bool
-      {
-        if (auto jointPhys = this->entityJointMap.Get(_entity))
-        {
+          components::JointVelocity *_jointVel) -> bool {
+        if (auto jointPhys = this->entityJointMap.Get(_entity)) {
           _jointVel->Data().resize(jointPhys->GetDegreesOfFreedom());
-          for (std::size_t i = 0; i < jointPhys->GetDegreesOfFreedom();
-               ++i)
-          {
+          for (std::size_t i = 0; i < jointPhys->GetDegreesOfFreedom(); ++i) {
             _jointVel->Data()[i] = jointPhys->GetVelocity(i);
           }
         }
@@ -3789,13 +3430,11 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   // Update joint transmitteds
   _ecm.Each<components::Joint, components::JointTransmittedWrench>(
       [&](const Entity &_entity, components::Joint *,
-          components::JointTransmittedWrench *_wrench) -> bool
-      {
+          components::JointTransmittedWrench *_wrench) -> bool {
         auto jointPhys =
             this->entityJointMap
                 .EntityCast<JointGetTransmittedWrenchFeatureList>(_entity);
-        if (jointPhys)
-        {
+        if (jointPhys) {
           const auto &jointWrench = jointPhys->GetTransmittedWrench();
 
           msgs::Wrench wrenchData;
@@ -3803,18 +3442,14 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
                     math::eigen3::convert(jointWrench.torque));
           msgs::Set(wrenchData.mutable_force(),
                     math::eigen3::convert(jointWrench.force));
-          const auto state =
-              _wrench->SetData(wrenchData, this->wrenchEql)
-                  ? ComponentState::PeriodicChange
-                  : ComponentState::NoChange;
+          const auto state = _wrench->SetData(wrenchData, this->wrenchEql)
+                                 ? ComponentState::PeriodicChange
+                                 : ComponentState::NoChange;
           _ecm.SetChanged(_entity, components::JointTransmittedWrench::typeId,
                           state);
-        }
-        else
-        {
+        } else {
           static bool informed{false};
-          if (!informed)
-          {
+          if (!informed) {
             gzdbg
                 << "Attempting to get joint transmitted wrenches, but the "
                    "physics engine doesn't support this feature. Values in the "
@@ -3830,12 +3465,11 @@ void PhysicsPrivate::UpdateSim(EntityComponentManager &_ecm,
   this->UpdateCollisions(_ecm);
 
   this->UpdateRayIntersections(_ecm);
-}  // NOLINT readability/fn_size
+} // NOLINT readability/fn_size
 // TODO (azeey) Reduce size of function and remove the NOLINT above
 
 //////////////////////////////////////////////////
-void PhysicsPrivate::UpdateCollisions(EntityComponentManager &_ecm)
-{
+void PhysicsPrivate::UpdateCollisions(EntityComponentManager &_ecm) {
   GZ_PROFILE("PhysicsPrivate::UpdateCollisions");
   // Quit early if the ContactData component hasn't been created. This means
   // there are no systems that need contact information
@@ -3845,9 +3479,8 @@ void PhysicsPrivate::UpdateCollisions(EntityComponentManager &_ecm)
   // Also check if any entity currently has a ContactSensorData component.
   bool needContactSensorData = false;
   _ecm.Each<components::Collision, components::ContactSensorData>(
-      [&](const Entity &/*unused*/, components::Collision *,
-          components::ContactSensorData */*unused*/) -> bool
-      {
+      [&](const Entity & /*unused*/, components::Collision *,
+          components::ContactSensorData * /*unused*/) -> bool {
         needContactSensorData = true;
         return false;
       });
@@ -3858,29 +3491,24 @@ void PhysicsPrivate::UpdateCollisions(EntityComponentManager &_ecm)
   // capture the world Entity in a Configure call
   Entity worldEntity = _ecm.EntityByComponents(components::World());
 
-  if (worldEntity == kNullEntity)
-  {
+  if (worldEntity == kNullEntity) {
     gzerr << "Missing world entity.\n";
     return;
   }
 
-  if (!this->entityWorldMap.HasEntity(worldEntity))
-  {
+  if (!this->entityWorldMap.HasEntity(worldEntity)) {
     gzwarn << "Failed to find world [" << worldEntity << "]." << std::endl;
     return;
   }
 
   auto worldCollisionFeature =
       this->entityWorldMap.EntityCast<ContactFeatureList>(worldEntity);
-  if (!worldCollisionFeature)
-  {
+  if (!worldCollisionFeature) {
     static bool informed{false};
-    if (!informed)
-    {
+    if (!informed) {
       gzdbg << "Attempting process contacts, but the physics "
-             << "engine doesn't support contact features. "
-             << "Contacts won't be computed."
-             << std::endl;
+            << "engine doesn't support contact features. "
+            << "Contacts won't be computed." << std::endl;
       informed = true;
     }
     return;
@@ -3893,8 +3521,8 @@ void PhysicsPrivate::UpdateCollisions(EntityComponentManager &_ecm)
 
   // A contact is described by a contactPoint and the corresponding
   // extraContactData which we bundle in a pair data structure
-  using ContactData = std::pair<const WorldShapeType::ContactPoint *,
-                                const ExtraContactData *>;
+  using ContactData =
+      std::pair<const WorldShapeType::ContactPoint *, const ExtraContactData *>;
   // Each contact object we get from gz-physics contains the EntityPtrs of the
   // two colliding entities and other data about the contact such as the
   // position and extra contact date (wrench, normal and penetration depth).
@@ -3912,8 +3540,7 @@ void PhysicsPrivate::UpdateCollisions(EntityComponentManager &_ecm)
   // until the end of this function.
   auto allContacts = worldCollisionFeature->GetContactsFromLastStep();
 
-  for (const auto &contactComposite : allContacts)
-  {
+  for (const auto &contactComposite : allContacts) {
     const auto &contactPoint =
         contactComposite.Get<WorldShapeType::ContactPoint>();
     const auto &extraContactData = contactComposite.Query<ExtraContactData>();
@@ -3922,8 +3549,7 @@ void PhysicsPrivate::UpdateCollisions(EntityComponentManager &_ecm)
     auto coll2Entity = this->entityCollisionMap.GetByPhysicsId(
         contactPoint.collision2->EntityID());
 
-    if (coll1Entity != kNullEntity && coll2Entity != kNullEntity)
-    {
+    if (coll1Entity != kNullEntity && coll2Entity != kNullEntity) {
       ContactData data = std::make_pair(&contactPoint, extraContactData);
       entityContactMap[coll1Entity][coll2Entity].push_back(data);
       entityContactMap[coll2Entity][coll1Entity].push_back(data);
@@ -3935,37 +3561,31 @@ void PhysicsPrivate::UpdateCollisions(EntityComponentManager &_ecm)
   // the collision entity
   _ecm.Each<components::Collision, components::ContactSensorData>(
       [&](const Entity &_collEntity1, components::Collision *,
-          components::ContactSensorData *_contacts) -> bool
-      {
+          components::ContactSensorData *_contacts) -> bool {
         msgs::Contacts contactsComp;
-        if (entityContactMap.find(_collEntity1) == entityContactMap.end())
-        {
+        if (entityContactMap.find(_collEntity1) == entityContactMap.end()) {
           // Clear the last contact data
-          auto state = _contacts->SetData(contactsComp,
-            this->contactsEql) ?
-            ComponentState::PeriodicChange :
-            ComponentState::NoChange;
-          _ecm.SetChanged(
-            _collEntity1, components::ContactSensorData::typeId, state);
+          auto state = _contacts->SetData(contactsComp, this->contactsEql)
+                           ? ComponentState::PeriodicChange
+                           : ComponentState::NoChange;
+          _ecm.SetChanged(_collEntity1, components::ContactSensorData::typeId,
+                          state);
           return true;
         }
 
         const auto &contactMap = entityContactMap[_collEntity1];
 
-        for (const auto &[collEntity2, contactData] : contactMap)
-        {
+        for (const auto &[collEntity2, contactData] : contactMap) {
           msgs::Contact *contactMsg = contactsComp.add_contact();
           contactMsg->mutable_collision1()->set_id(_collEntity1);
           contactMsg->mutable_collision2()->set_id(collEntity2);
-          if (this->contactsEntityNames)
-          {
-            contactMsg->mutable_collision1()->set_name(
-              removeParentScope(scopedName(_collEntity1, _ecm, "::", 0), "::"));
-            contactMsg->mutable_collision2()->set_name(
-              removeParentScope(scopedName(collEntity2, _ecm, "::", 0), "::"));
+          if (this->contactsEntityNames) {
+            contactMsg->mutable_collision1()->set_name(removeParentScope(
+                scopedName(_collEntity1, _ecm, "::", 0), "::"));
+            contactMsg->mutable_collision2()->set_name(removeParentScope(
+                scopedName(collEntity2, _ecm, "::", 0), "::"));
           }
-          for (const auto &contact : contactData)
-          {
+          for (const auto &contact : contactData) {
             auto *position = contactMsg->add_position();
             position->set_x(contact.first->point.x());
             position->set_y(contact.first->point.y());
@@ -3974,8 +3594,7 @@ void PhysicsPrivate::UpdateCollisions(EntityComponentManager &_ecm)
             // Check if the extra contact data exists,
             // since not all physics engines support it.
             // Then, fill the msg with extra data.
-            if(contact.second != nullptr)
-            {
+            if (contact.second != nullptr) {
               auto *normal = contactMsg->add_normal();
               normal->set_x(contact.second->normal.x());
               normal->set_y(contact.second->normal.y());
@@ -4000,20 +3619,18 @@ void PhysicsPrivate::UpdateCollisions(EntityComponentManager &_ecm)
           }
         }
 
-        auto state = _contacts->SetData(contactsComp,
-          this->contactsEql) ?
-          ComponentState::PeriodicChange :
-          ComponentState::NoChange;
-        _ecm.SetChanged(
-          _collEntity1, components::ContactSensorData::typeId, state);
+        auto state = _contacts->SetData(contactsComp, this->contactsEql)
+                         ? ComponentState::PeriodicChange
+                         : ComponentState::NoChange;
+        _ecm.SetChanged(_collEntity1, components::ContactSensorData::typeId,
+                        state);
 
         return true;
       });
 }
 
 //////////////////////////////////////////////////
-void PhysicsPrivate::UpdateRayIntersections(EntityComponentManager &_ecm)
-{
+void PhysicsPrivate::UpdateRayIntersections(EntityComponentManager &_ecm) {
   GZ_PROFILE("PhysicsPrivate::UpdateRayIntersections");
   // Quit early if the RaycastData component hasn't been created.
   // This means there are no systems that need raycasting information
@@ -4023,8 +3640,7 @@ void PhysicsPrivate::UpdateRayIntersections(EntityComponentManager &_ecm)
   // Assume that there is only one world entity
   Entity worldEntity = _ecm.EntityByComponents(components::World());
 
-  if (!this->entityWorldMap.HasEntity(worldEntity))
-  {
+  if (!this->entityWorldMap.HasEntity(worldEntity)) {
     gzwarn << "Failed to find world [" << worldEntity << "]." << std::endl;
     return;
   }
@@ -4032,15 +3648,12 @@ void PhysicsPrivate::UpdateRayIntersections(EntityComponentManager &_ecm)
   auto worldRayIntersectionFeature =
       this->entityWorldMap.EntityCast<RayIntersectionFeatureList>(worldEntity);
 
-  if (!worldRayIntersectionFeature)
-  {
+  if (!worldRayIntersectionFeature) {
     static bool informed{false};
-    if (!informed)
-    {
+    if (!informed) {
       gzdbg << "Attempting process ray intersections, but the physics "
-             << "engine doesn't support ray intersection features. "
-             << "Ray intersections won't be computed."
-             << std::endl;
+            << "engine doesn't support ray intersection features. "
+            << "Ray intersections won't be computed." << std::endl;
       informed = true;
     }
     return;
@@ -4048,12 +3661,9 @@ void PhysicsPrivate::UpdateRayIntersections(EntityComponentManager &_ecm)
 
   // Go through each entity that has a RaycastData components, trace the
   // rays and store the results
-  _ecm.Each<components::RaycastData,
-            components::Pose>(
-      [&](const Entity &_entity,
-          components::RaycastData *_raycastData,
-          components::Pose */*_pose*/) -> bool
-      {
+  _ecm.Each<components::RaycastData, components::Pose>(
+      [&](const Entity &_entity, components::RaycastData *_raycastData,
+          components::Pose * /*_pose*/) -> bool {
         // Retrieve the rays from the RaycastData component
         const auto &rays = _raycastData->Data().rays;
 
@@ -4065,22 +3675,22 @@ void PhysicsPrivate::UpdateRayIntersections(EntityComponentManager &_ecm)
         // Get the entity's world pose
         const auto &entityWorldPose = worldPose(_entity, _ecm);
 
-        for (const auto &ray : rays)
-        {
+        for (const auto &ray : rays) {
           // Convert ray to world frame
-          const math::Vector3d rayStart = entityWorldPose.Pos() +
-            entityWorldPose.Rot().RotateVector(ray.start);
-          const math::Vector3d rayEnd = entityWorldPose.Pos() +
-            entityWorldPose.Rot().RotateVector(ray.end);
+          const math::Vector3d rayStart =
+              entityWorldPose.Pos() +
+              entityWorldPose.Rot().RotateVector(ray.start);
+          const math::Vector3d rayEnd =
+              entityWorldPose.Pos() +
+              entityWorldPose.Rot().RotateVector(ray.end);
 
           // Perform ray intersection
           auto rayIntersection =
-            worldRayIntersectionFeature->GetRayIntersectionFromLastStep(
-              math::eigen3::convert(rayStart),
-              math::eigen3::convert(rayEnd));
+              worldRayIntersectionFeature->GetRayIntersectionFromLastStep(
+                  math::eigen3::convert(rayStart),
+                  math::eigen3::convert(rayEnd));
 
-          const auto rayIntersectionResult =
-            rayIntersection.Get<
+          const auto rayIntersectionResult = rayIntersection.Get<
               physics::World3d<RayIntersectionFeatureList>::RayIntersection>();
 
           results.emplace_back();
@@ -4088,14 +3698,14 @@ void PhysicsPrivate::UpdateRayIntersections(EntityComponentManager &_ecm)
 
           // Convert result to entity frame and store
           const math::Vector3d intersectionPoint =
-            math::eigen3::convert(rayIntersectionResult.point);
+              math::eigen3::convert(rayIntersectionResult.point);
           result.point = entityWorldPose.Rot().RotateVectorReverse(
-            intersectionPoint - entityWorldPose.Pos());
+              intersectionPoint - entityWorldPose.Pos());
 
           result.fraction = rayIntersectionResult.fraction;
 
           const math::Vector3d normal =
-            math::eigen3::convert(rayIntersectionResult.normal);
+              math::eigen3::convert(rayIntersectionResult.normal);
           result.normal = entityWorldPose.Rot().RotateVectorReverse(normal);
         }
         return true;
@@ -4103,9 +3713,9 @@ void PhysicsPrivate::UpdateRayIntersections(EntityComponentManager &_ecm)
 }
 
 //////////////////////////////////////////////////
-physics::FrameData3d PhysicsPrivate::LinkFrameDataAtOffset(
-      const LinkPtrType &_link, const math::Pose3d &_pose) const
-{
+physics::FrameData3d
+PhysicsPrivate::LinkFrameDataAtOffset(const LinkPtrType &_link,
+                                      const math::Pose3d &_pose) const {
   physics::FrameData3d parent;
   parent.pose = math::eigen3::convert(_pose);
   physics::RelativeFrameData3d relFrameData(_link->GetFrameID(), parent);
@@ -4113,12 +3723,11 @@ physics::FrameData3d PhysicsPrivate::LinkFrameDataAtOffset(
 }
 
 //////////////////////////////////////////////////
-void PhysicsPrivate::EnableContactSurfaceCustomization(const Entity &_world)
-{
+void PhysicsPrivate::EnableContactSurfaceCustomization(const Entity &_world) {
   // allow customization of contact joint surface parameters
   auto setContactPropertiesCallbackFeature =
-    this->entityWorldMap.EntityCast<
-      SetContactPropertiesCallbackFeatureList>(_world);
+      this->entityWorldMap.EntityCast<SetContactPropertiesCallbackFeatureList>(
+          _world);
   if (!setContactPropertiesCallbackFeature)
     return;
 
@@ -4132,33 +3741,30 @@ void PhysicsPrivate::EnableContactSurfaceCustomization(const Entity &_world)
 
   const auto callbackID = "gz::sim::systems::Physics";
   setContactPropertiesCallbackFeature->AddContactPropertiesCallback(
-    callbackID,
-    [this, _world](const GCFeatureWorld::Contact &_contact,
-      const size_t _numContactsOnCollision,
-      Feature::ContactSurfaceParams<Policy> &_params)
-      {
+      callbackID,
+      [this, _world](const GCFeatureWorld::Contact &_contact,
+                     const size_t _numContactsOnCollision,
+                     Feature::ContactSurfaceParams<Policy> &_params) {
         const auto &contact = _contact.Get<ContactPoint>();
         auto coll1Entity = this->entityCollisionMap.GetByPhysicsId(
-          contact.collision1->EntityID());
+            contact.collision1->EntityID());
         auto coll2Entity = this->entityCollisionMap.GetByPhysicsId(
-          contact.collision2->EntityID());
+            contact.collision2->EntityID());
 
         // check if at least one of the entities wants contact surface
         // customization
         if (this->customContactSurfaceEntities[_world].find(coll1Entity) ==
-          this->customContactSurfaceEntities[_world].end() &&
-          this->customContactSurfaceEntities[_world].find(coll2Entity) ==
-          this->customContactSurfaceEntities[_world].end())
-        {
+                this->customContactSurfaceEntities[_world].end() &&
+            this->customContactSurfaceEntities[_world].find(coll2Entity) ==
+                this->customContactSurfaceEntities[_world].end()) {
           return;
         }
 
         std::optional<math::Vector3d> force;
         std::optional<math::Vector3d> normal;
         std::optional<double> depth;
-        const auto* extraData = _contact.Query<ExtraContactData>();
-        if (extraData != nullptr)
-        {
+        const auto *extraData = _contact.Query<ExtraContactData>();
+        if (extraData != nullptr) {
           force = math::eigen3::convert(extraData->force);
           normal = math::eigen3::convert(extraData->normal);
           depth = extraData->depth;
@@ -4167,147 +3773,128 @@ void PhysicsPrivate::EnableContactSurfaceCustomization(const Entity &_world)
         // broadcast the event that we want to collect the customized
         // contact surface properties; each connected client should
         // filter in the callback to treat just the entities it knows
-        this->eventManager->
-          Emit<events::CollectContactSurfaceProperties>(
+        this->eventManager->Emit<events::CollectContactSurfaceProperties>(
             coll1Entity, coll2Entity, math::eigen3::convert(contact.point),
             force, normal, depth, _numContactsOnCollision, _params);
-      }
-  );
+      });
 
   this->worldContactCallbackIDs[_world] = callbackID;
 
   gzmsg << "Enabled contact surface customization for world entity [" << _world
-         << "]" << std::endl;
+        << "]" << std::endl;
 }
 
-
 //////////////////////////////////////////////////
-void PhysicsPrivate::DisableContactSurfaceCustomization(const Entity &_world)
-{
+void PhysicsPrivate::DisableContactSurfaceCustomization(const Entity &_world) {
   if (this->worldContactCallbackIDs.find(_world) ==
-      this->worldContactCallbackIDs.end())
-  {
+      this->worldContactCallbackIDs.end()) {
     return;
   }
 
   auto setContactPropertiesCallbackFeature =
-    this->entityWorldMap.EntityCast<
-      SetContactPropertiesCallbackFeatureList>(_world);
+      this->entityWorldMap.EntityCast<SetContactPropertiesCallbackFeatureList>(
+          _world);
   if (!setContactPropertiesCallbackFeature)
     return;
 
-  setContactPropertiesCallbackFeature->
-   RemoveContactPropertiesCallback(this->worldContactCallbackIDs[_world]);
+  setContactPropertiesCallbackFeature->RemoveContactPropertiesCallback(
+      this->worldContactCallbackIDs[_world]);
 
-  gzmsg << "Disabled contact surface customization for world entity ["
-         << _world << "]" << std::endl;
+  gzmsg << "Disabled contact surface customization for world entity [" << _world
+        << "]" << std::endl;
 }
 
 //////////////////////////////////////////////////
-void PhysicsPrivate::UpdateLinksBoundingBoxes(EntityComponentManager &_ecm)
-{
+void PhysicsPrivate::UpdateLinksBoundingBoxes(EntityComponentManager &_ecm) {
   // Only compute bounding box if component exists to avoid unnecessary
   // computation for links.
   _ecm.Each<components::Link, components::AxisAlignedBox>(
-    [&](const Entity &_entity, const components::Link *,
-        components::AxisAlignedBox *_bbox)
-    {
-      auto linkPhys = this->entityLinkMap.Get(_entity);
-      if (!linkPhys)
-      {
-        gzwarn << "Failed to find link [" << _entity << "]." << std::endl;
-        return true;
-      }
-
-      auto bbLink = this->entityLinkMap.EntityCast<
-        LinkBoundingBoxFeatureList>(_entity);
-
-      // Bounding box expressed in the link frame
-      math::AxisAlignedBox bbox;
-
-      if (bbLink)
-      {
-        bbox = math::eigen3::convert(
-          bbLink->GetAxisAlignedBoundingBox(linkPhys->GetFrameID()));
-      }
-      else
-      {
-        static bool informed{false};
-        if (!informed)
-        {
-          gzdbg << "Attempting to get a bounding box, but the physics "
-                 << "engine doesn't support feature "
-                 << "[GetLinkBoundingBox]. Link bounding boxes will be "
-                 << "computed from their collision shapes based on their "
-                 << "geometry properties in SDF." << std::endl;
-          informed = true;
+      [&](const Entity &_entity, const components::Link *,
+          components::AxisAlignedBox *_bbox) {
+        auto linkPhys = this->entityLinkMap.Get(_entity);
+        if (!linkPhys) {
+          gzwarn << "Failed to find link [" << _entity << "]." << std::endl;
+          return true;
         }
 
-        // Fallback to SDF API to get the link AABB from its collision shapes.
-        // If the link has no collision shapes, the AABB will be invalid.
-        bbox = gz::sim::Link(_entity).ComputeAxisAlignedBox(_ecm).value_or(
-          math::AxisAlignedBox());
-      }
+        auto bbLink =
+            this->entityLinkMap.EntityCast<LinkBoundingBoxFeatureList>(_entity);
 
-      auto state = _bbox->SetData(bbox, this->axisAlignedBoxEql) ?
-          ComponentState::PeriodicChange :
-          ComponentState::NoChange;
-      _ecm.SetChanged(_entity, components::AxisAlignedBox::typeId, state);
+        // Bounding box expressed in the link frame
+        math::AxisAlignedBox bbox;
 
-      return true;
-    });
+        if (bbLink) {
+          bbox = math::eigen3::convert(
+              bbLink->GetAxisAlignedBoundingBox(linkPhys->GetFrameID()));
+        } else {
+          static bool informed{false};
+          if (!informed) {
+            gzdbg << "Attempting to get a bounding box, but the physics "
+                  << "engine doesn't support feature "
+                  << "[GetLinkBoundingBox]. Link bounding boxes will be "
+                  << "computed from their collision shapes based on their "
+                  << "geometry properties in SDF." << std::endl;
+            informed = true;
+          }
+
+          // Fallback to SDF API to get the link AABB from its collision shapes.
+          // If the link has no collision shapes, the AABB will be invalid.
+          bbox = gz::sim::Link(_entity).ComputeAxisAlignedBox(_ecm).value_or(
+              math::AxisAlignedBox());
+        }
+
+        auto state = _bbox->SetData(bbox, this->axisAlignedBoxEql)
+                         ? ComponentState::PeriodicChange
+                         : ComponentState::NoChange;
+        _ecm.SetChanged(_entity, components::AxisAlignedBox::typeId, state);
+
+        return true;
+      });
 }
 
 //////////////////////////////////////////////////
-void PhysicsPrivate::UpdateModelsBoundingBoxes(EntityComponentManager &_ecm)
-{
+void PhysicsPrivate::UpdateModelsBoundingBoxes(EntityComponentManager &_ecm) {
   // Only compute bounding box if component exists to avoid unnecessary
   // computation for models.
   _ecm.Each<components::Model, components::AxisAlignedBox>(
-    [&](const Entity &_entity, const components::Model *,
-        components::AxisAlignedBox *_bbox)
-    {
-      if (!this->entityModelMap.HasEntity(_entity))
-      {
-        gzwarn << "Failed to find model [" << _entity << "]." << std::endl;
-        return true;
-      }
-
-      auto bbModel = this->entityModelMap.EntityCast<
-        ModelBoundingBoxFeatureList>(_entity);
-
-      if (!bbModel)
-      {
-        static bool informed{false};
-        if (!informed)
-        {
-          gzdbg << "Attempting to get a bounding box, but the physics "
-                 << "engine doesn't support feature "
-                 << "[GetModelBoundingBox]. Bounding box won't be populated."
-                 << std::endl;
-          informed = true;
+      [&](const Entity &_entity, const components::Model *,
+          components::AxisAlignedBox *_bbox) {
+        if (!this->entityModelMap.HasEntity(_entity)) {
+          gzwarn << "Failed to find model [" << _entity << "]." << std::endl;
+          return true;
         }
 
-        // Break Each call since no AxisAlignedBox'es can be processed
-        return false;
-      }
+        auto bbModel =
+            this->entityModelMap.EntityCast<ModelBoundingBoxFeatureList>(
+                _entity);
 
-      // Bounding box expressed in the world frame
-      math::AxisAlignedBox bbox =
-          math::eigen3::convert(bbModel->GetAxisAlignedBoundingBox());
-      auto state = _bbox->SetData(bbox, this->axisAlignedBoxEql) ?
-          ComponentState::PeriodicChange :
-          ComponentState::NoChange;
-      _ecm.SetChanged(_entity, components::AxisAlignedBox::typeId, state);
+        if (!bbModel) {
+          static bool informed{false};
+          if (!informed) {
+            gzdbg << "Attempting to get a bounding box, but the physics "
+                  << "engine doesn't support feature "
+                  << "[GetModelBoundingBox]. Bounding box won't be populated."
+                  << std::endl;
+            informed = true;
+          }
 
-      return true;
-    });
+          // Break Each call since no AxisAlignedBox'es can be processed
+          return false;
+        }
+
+        // Bounding box expressed in the world frame
+        math::AxisAlignedBox bbox =
+            math::eigen3::convert(bbModel->GetAxisAlignedBoundingBox());
+        auto state = _bbox->SetData(bbox, this->axisAlignedBoxEql)
+                         ? ComponentState::PeriodicChange
+                         : ComponentState::NoChange;
+        _ecm.SetChanged(_entity, components::AxisAlignedBox::typeId, state);
+
+        return true;
+      });
 }
 
-GZ_ADD_PLUGIN(Physics,
-                    System,
-                    Physics::ISystemConfigure,
-                    Physics::ISystemReset,
-                    Physics::ISystemUpdate)
+GZ_ADD_PLUGIN(Physics, System, Physics::ISystemConfigure, Physics::ISystemReset,
+              Physics::ISystemUpdate)
 
 GZ_ADD_PLUGIN_ALIAS(Physics, "gz::sim::systems::Physics")
